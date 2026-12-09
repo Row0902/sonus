@@ -1,0 +1,35 @@
+// Typed mirror of the IPC payloads declared in CONTRACT.md §5.
+// Keep this file in step with `src-tauri/src/commands/mod.rs`.
+
+export type DictationState = "idle" | "listening" | "transcribing" | "inserted" | "error";
+
+export interface DictationStatePayload {
+  state: DictationState;
+  message: string;
+}
+
+export interface DictationLevelPayload {
+  rms: number;
+}
+
+export interface DownloadProgressPayload {
+  repoId: string;
+  file: string;
+  bytesDone: number;
+  bytesTotal: number;
+}
+
+export interface HardwareProfilePayload {
+  cpuPhysical: number;
+  cpuLogical: number;
+  ramTotalMb: number;
+  gpuClass: string;
+  vramMb: number;
+  backend: string;
+}
+
+export interface AsrPriorityPayload {
+  repoId: string;
+  score: number;
+  reasons: string[];
+}

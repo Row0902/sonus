@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sonus — Dictado por voz offline</title>
+  </head>
+  <body class="bg-sonus-surface text-sonus-ink antialiased">
+    <a class="skip-link" href="#contenido">Saltar al contenido principal</a>
+
+    <header class="app-header">
+      <h1 class="app-title">Sonus</h1>
+      <p class="app-tagline">Dictado por voz global, 100 % offline.</p>
+    </header>
+
+    <nav aria-label="Secciones de Sonus" class="app-nav">
+      <ul class="nav-list">
+        <li><a href="#estado" aria-current="page">Estado</a></li>
+        <li><a href="#modelos">Modelos</a></li>
+        <li><a href="#hardware">Hardware</a></li>
+        <li><a href="#ajustes">Ajustes</a></li>
+      </ul>
+    </nav>
+
+    <main id="contenido" class="app-main">
+      <section id="estado" aria-labelledby="titulo-estado">
+        <h2 id="titulo-estado">Estado del dictado</h2>
+        <p id="dictation-state" role="status" aria-live="polite" aria-atomic="true">Listo</p>
+        <p id="dictation-alert" role="alert" aria-live="assertive" aria-atomic="true"></p>
+      </section>
+
+      <section id="modelos" aria-labelledby="titulo-modelos">
+        <h2 id="titulo-modelos">Modelos de reconocimiento</h2>
+        <p>Sin modelos instalados todavía.</p>
+        <progress id="download-progress" aria-labelledby="titulo-modelos" value="0" max="100"></progress>
+      </section>
+
+      <section id="hardware" aria-labelledby="titulo-hardware">
+        <h2 id="titulo-hardware">Hardware detectado</h2>
+        <p id="hardware-summary">Detectando hardware…</p>
+      </section>
+
+      <section id="ajustes" aria-labelledby="titulo-ajustes">
+        <h2 id="titulo-ajustes">Ajustes</h2>
+        <form id="settings-form" novalidate>
+          <fieldset>
+            <legend>Atajo de dictado</legend>
+            <label for="shortcut">Combinación de teclas</label>
+            <input id="shortcut" name="shortcut" type="text" value="Ctrl+Shift+Space" readonly />
+          </fieldset>
+        </form>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
