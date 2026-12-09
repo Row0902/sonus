@@ -4,6 +4,7 @@
 //! `CONTRACT.md` §3.
 
 pub mod cpal_mic;
+pub mod enigo_clipboard;
 pub mod hf_client;
 pub mod hud_window;
 pub mod platform;

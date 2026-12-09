@@ -283,3 +283,24 @@ residuos en reposo) y la transcripción usa elipsis en una línea. `hud.html` ma
 `dictation://transcript` documentado en `CONTRACT.md` §6 (todavía sin emisor: lo producirá el motor ASR).
 Evidencia: 68 pruebas verdes (6 nuevas de HUD), `cargo check --all-targets` OK, `npm run build` OK,
 `svelte-check` 0 errores y 0 avisos, `scripts/contract-check.sh` PASA.
+
+L14 (Fase 4, segunda rebanada): `infrastructure/enigo_clipboard.rs` — inyección por portapapeles con
+`arboard 3.7` y pegado con `enigo 0.6`, restaurando lo que había en toda ruta de salida. API verificada en el
+código instalado: `key` vive en el trait `enigo::Keyboard` (no inherente) y `Enigo::new(&Settings::default())`
+abre el backend por sesión; se probó que sin el trait el compilador lo rechaza. La restauración se decide con
+una función pura (`RestorePlan::PutBack`/`Clear`) y se registra sin fallar, porque el texto ya está en la
+ventana destino. `application/dictation_usecase.rs` — flujo completo `begin → finish → invertir` con
+`DictationObserver` para estado y nivel; los frames se acumulan en `Arc<Mutex<VecDeque<AudioFrame>>>` compartido
+con el callback de captura (nunca se retiene el candado a través de un `await`) y se vacían antes de alimentar al
+motor. Defecto detectado por las pruebas: el `?` de `engine.finish()` saltaba el anuncio de estado `error`; se
+corrigió para que toda ruta de fallo (parada del dispositivo, motor sin palabras, inyección rechazada) anuncie
+`error` antes de devolver. Los cuatro tests nuevos cubren sesión completa con inyección y tres anuncios, motor
+sin palabras, cancelación y doble `begin`.
+Evidencia: 76 pruebas verdes, `cargo clippy --all-targets -- -D warnings` sin lints, `cargo fmt --check` limpio,
+`npm run build` OK, `scripts/contract-check.sh` PASA. Ya no quedan avisos de dependencias sin usar: `arboard` y
+`enigo` están en uso.
+Pendiente real, sin adornos: (a) cablear el flujo al atajo global en un hilo dedicado, porque `AudioCapture` no
+es `Send` y el estado de Tauri sí lo exige; (b) implementar los adaptadores ONNX tras la feature `asr-onnx`,
+única incógnita grande (enlace de DirectML y API de streaming de `parakeet-rs`); (c) hipótesis parciales en vivo,
+que necesitan la bomba asíncrona de frames; (d) comandos IPC de modelos y persistencia de ajustes; (e) icono de
+bandeja.
