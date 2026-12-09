@@ -64,7 +64,25 @@ authority at build time.
 4. A port trait is added only when a second real implementation exists or is scheduled, and it lives in
    `domain/ports.rs` with no default body that hides platform behaviour.
 
-## 4. Port contracts
+## 4. Naming: declarative, unit-carrying, linear
+
+1. A function or method is named by the domain question it answers or the effect it has, never by the
+   mechanical step it performs: `restore_previous_clipboard_on_exit`,
+   `select_lowest_latency_quantization_for`, `has_dedicated_gpu_above_vram_floor`. `process_`, `handle_`
+   and `do_` prefixes, and `helper`, `util` or `misc` inside an identifier, are forbidden in `domain/` and
+   `application/`. **Enforced** by `scripts/contract-check.sh` (L16).
+2. A public signature carries a domain newtype for every unit or concept it passes — `SampleRateHz`,
+   `RamMb`, `VramMb`, `RepoId`, `PhysicalCoreBudget` — never a loose number or string. Two units with
+   different safe ranges never share one type, which is why RAM and VRAM are separate newtypes instead of a
+   single `Megabytes`. **Judgement** (L17): a reviewer who reads the signature and still needs the comment
+   names the newtype the author must introduce.
+3. A use case reads top to bottom as prose: each step is a private function whose name states its
+   conclusion, and that function holds the condition and its branch. A comment that only restates the name
+   is deleted. **Judgement**.
+4. A name that needs a comment to be understood is renamed instead. A deliberate exception carries
+   `#[expect(…, reason = "…")]`, so the reason travels with the code.
+
+## 5. Port contracts
 
 | Port | Responsibility | Invariant |
 | :--- | :--- | :--- |
@@ -75,7 +93,7 @@ authority at build time.
 | `TextInjector` | Insert text into the focused window | Clipboard is restored on every exit path, including errors |
 | `PlatformNotifier` | Announce state to the OS accessibility layer | Notification failure never aborts dictation |
 
-## 5. IPC event schema
+## 6. IPC event schema
 
 Payloads are serialized with `#[serde(rename_all = "camelCase")]`. Event names use a `kebab` domain prefix:
 
@@ -91,7 +109,7 @@ Payloads are serialized with `#[serde(rename_all = "camelCase")]`. Event names u
 `dictation://level` is never announced. Only `dictation://state` transitions and the completion or failure of
 a download reach a live region.
 
-## 6. Realtime ASR behaviour
+## 7. Realtime ASR behaviour
 
 Variant ordering is a pure function of `(ModelManifest, HardwareProfile)`, so it is testable without
 hardware: streaming architectures outrank batch ones; a dedicated GPU with at least the VRAM floor prefers
@@ -102,7 +120,7 @@ Inference thread budget is derived from physical cores, never from logical ones,
 core to itself. Silence is filtered by the light VAD before the encoder, and an idle engine unloads its
 sessions after the configured idle window.
 
-## 7. Accessibility acceptance criteria
+## 8. Accessibility acceptance criteria
 
 - Structure is semantic HTML5 (`<main>`, `<nav>`, `<section>`, `<button>`, `<dialog>`, `<progress>`,
   `<fieldset>`, `<legend>`). No interactive element is a `div` or a `span`.
@@ -113,7 +131,7 @@ sessions after the configured idle window.
 - The HUD window declares `focusable: false` and never takes focus from the window being dictated into.
 - On Windows, state changes also raise a UI Automation notification event, and cue tones are optional.
 
-## 8. Limits
+## 9. Limits
 
 | # | Limit | Value | Level | Checker |
 | :--- | :--- | :--- | :--- | :--- |
@@ -132,15 +150,17 @@ sessions after the configured idle window.
 | L13 | Idle CPU | 0 % | Target | measured manually, recorded in Provenance |
 | L14 | Tail latency after speech ends | < 200 ms | Target | measured manually, recorded in Provenance |
 | L15 | Committed changes per review slice | ≈ 400 authored lines | Ratchet | `git diff --stat` before a commit |
+| L16 | Mechanical verb prefixes or vague identifiers in a core function name | 0 | Enforced | `scripts/contract-check.sh` |
+| L17 | Loose numbers or strings for a unit in a core public signature | 0 | Judgement | review by the maintainer |
 
-## 9. Exemptions
+## 10. Exemptions
 
 - `src-tauri/gen/` and `src-tauri/capabilities/` are generated or declarative artifacts: exempt from the
   layering rules by path, checked only for the HUD flag in L5.
 - `#[cfg(test)]` modules are exempt from L3 by cfg, because a failing assertion is a test result.
 - `scripts/` is tooling, not product code: exempt from L2 and L3.
 
-## 10. Provenance
+## 11. Provenance
 
 - Mode: **create**. Evidence used: empty repository with no manifest, Git initialised with no commits,
   `gh` authenticated as `Row0902`, Rust 1.100.1, Node 26.13.1.

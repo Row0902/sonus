@@ -111,3 +111,27 @@ Decisiones tomadas: (a) `ort` y `parakeet-rs` se declaran como dependencias opci
 provider DirectML no está probado hasta enlazarlo; se enciende en Fase 4 tras una compilación real.
 (b) No verificado y por tanto no afirmado: existencia del repo HF `nemotron-3.5-asr-streaming-0.6b-onnx`,
 superficie de streaming de `parakeet-rs` y enlace real de DirectML. Se prueba en Fase 4.
+
+L3 (Fase 2a, decisiones y evidencia): scaffolding escrito a mano en vez de scaffolder interactivo, para que
+cada versión sea la auditada en L2. `vite.config.ts` declara dos documentos de entrada (`index.html` ventana
+principal accesible y `hud.html` overlay sin foco). `tauri.conf.json` declara la ventana `hud` con
+`focusable: false`, `focus: false`, transparente y oculta. `capabilities/default.json` limita permisos a
+core/event/window-hide/show, global-shortcut, notification y store. Se añaden `tracing` y
+`tracing-subscriber` (ausentes en el brief) porque la disciplina de observabilidad exige logs estructurados y
+la crate las necesita para diagnosticar el pipeline; se registran aquí como desviación. `ort` y
+`parakeet-rs` quedan como dependencias opcionales tras la feature `asr-onnx` (apagada), según L2.
+Iconos generados por código (`scripts/make-icons.py`) en lugar de binarios opacos; comando reproducible.
+Evidencia: `npm install` 40 paquetes OK, `npm run build` OK (Tailwind 4.3.5, Vite 8.4.2, TypeScript 7.0.2),
+`scripts/contract-check.sh` OK.
+
+L4 (corrección del usuario, verbatim):
+
+### Regla de Nomenclatura Declarativa (Lectura Natural)
+- **Funciones y métodos como frases de intención:** Nombrar cada función por el efecto o pregunta de dominio que responde (`restore_previous_clipboard_on_exit`, `select_lowest_latency_quantization_for`, `has_dedicated_gpu_above_vram_floor`), nunca por detalles mecánicos genéricos (`process_data`, `handle_event`, `do_inference`).
+- **Newtypes de dominio en lugar de primitivos sueltos:** Envolver unidades y conceptos clave (`SampleRateHz(u32)`, `Megabytes(u64)`, `RepoId(String)`, `PhysicalCoreBudget(usize)`) para que las firmas se lean sin ambigüedad ni comentarios explicativos.
+- **Flujos lineales tipo prosa:** Extraer predicados y transformaciones a funciones privadas con nombres autoexplicativos de modo que los casos de uso (`dictation_usecase`, `model_selector`) se lean de arriba hacia abajo como una secuencia de pasos claros sin comentarios intermedios redundantes.
+
+Interpretación aplicada: se aceptan los cuatro newtypes del ejemplo salvo `Megabytes`, que se parte en `RamMb` y
+`VramMb` porque un único `Megabytes` permitiría pasar VRAM donde se espera RAM, que es exactamente la
+ambigüedad que la regla prohíbe. La regla pasa a `CONTRACT.md` §4 con límites L16 y L17, y el código ya
+escrito en `domain/` se renombra para cumplirla antes de continuar.
