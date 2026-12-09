@@ -3,6 +3,7 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ListeningMode,
   DictationLevelPayload,
   DictationState,
   DownloadProgressPayload,
@@ -53,11 +54,22 @@ export const inspection = $state<{
 export const loaded = $state<{ repoId: string | null }>({ repoId: null });
 
 export const behaviour = $state({
-  restoreClipboard: true,
   autoEnter: true,
   cueTones: true,
   hideHudWhenIdle: true,
+  /** How a turn opens and closes; mirrors `ListeningMode` in the backend. */
+  listeningMode: "pushToTalk" as ListeningMode,
 });
+
+/** Chooses how turns open and close, and tells the dictation thread. */
+export async function chooseListeningMode(mode: ListeningMode): Promise<void> {
+  behaviour.listeningMode = mode;
+  try {
+    await invoke("set_listening_mode", { mode });
+  } catch (error) {
+    console.error("no se pudo cambiar el modo de escucha", error);
+  }
+}
 
 /** Reads the installed models from the backend. */
 export async function refreshInventory(): Promise<void> {

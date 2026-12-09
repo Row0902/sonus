@@ -96,7 +96,19 @@ pub trait ModelHub: Send + Sync {
 }
 
 /// Receives audio frames from the capture device.
-pub type FrameSink = Box<dyn FnMut(AudioFrame) + Send + 'static>;
+/// What the capture pipeline reports while the microphone is open.
+#[derive(Debug, Clone)]
+pub enum CaptureEvent {
+    /// Audio that belongs to the open turn.
+    Frame(AudioFrame),
+    /// Speech began, so a turn can start on its own.
+    SpeechStarted,
+    /// The speaker stopped for longer than the hangover, so the turn can close on its own.
+    SpeechEnded,
+}
+
+/// Receives what the capture pipeline produces.
+pub type CaptureSink = Box<dyn FnMut(CaptureEvent) + Send + 'static>;
 
 /// Opens and closes the microphone.
 ///
@@ -108,7 +120,7 @@ pub trait AudioCapture {
     /// # Errors
     ///
     /// Returns [`PortError::Audio`] when the device cannot be opened or already has a session.
-    fn start(&mut self, sink: FrameSink) -> Result<(), PortError>;
+    fn start(&mut self, sink: CaptureSink) -> Result<(), PortError>;
 
     /// Closes the device.
     ///
@@ -120,6 +132,31 @@ pub trait AudioCapture {
 
     /// Reports whether a session is open.
     fn is_capturing(&self) -> bool;
+
+    /// Opens a turn: what was said just before it is delivered first.
+    ///
+    /// Push-to-talk opens a turn when the key goes down, and the pre-roll is what keeps the first
+    /// syllable, which is spoken before the press is noticed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the pipeline is not open.
+    fn begin_turn(&mut self) -> Result<(), PortError> {
+        Ok(())
+    }
+
+    /// Closes the turn, delivering whatever the resampler still holds.
+    ///
+    /// Push-to-talk needs the turn closed on release without waiting for silence, which is what keeps
+    /// the closing latency inside the limit `CONTRACT.md` sets; the acknowledgement means the tail has
+    /// already reached the sink when this returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the pipeline does not confirm the close.
+    fn end_turn(&mut self) -> Result<(), PortError> {
+        Ok(())
+    }
 
     /// Opens and closes the device once, paying the operating system's start-up cost up front.
     ///

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { behaviour } from "../state.svelte";
+  import { behaviour, chooseListeningMode } from "../state.svelte";
 </script>
 
 <section class="panel" aria-labelledby="titulo-ajustes">
@@ -22,13 +22,32 @@
     <fieldset>
       <legend class="field-label">Modo</legend>
       <label class="toggle-row">
-        <input type="radio" name="mode" value="push-to-talk" checked />
+        <input
+          type="radio"
+          name="mode"
+          value="pushToTalk"
+          checked={behaviour.listeningMode === "pushToTalk"}
+          onchange={() => chooseListeningMode("pushToTalk")}
+        />
         Push-to-Talk
       </label>
       <label class="toggle-row">
-        <input type="radio" name="mode" value="toggle" disabled />
-        Toggle
+        <input
+          type="radio"
+          name="mode"
+          value="activeListening"
+          checked={behaviour.listeningMode === "activeListening"}
+          onchange={() => chooseListeningMode("activeListening")}
+        />
+        Escucha activa
       </label>
+      <p class="hint">
+        {#if behaviour.listeningMode === "activeListening"}
+          El turno se cierra tras una pausa de 800 ms; una respiración no lo corta.
+        {:else}
+          El turno dura mientras mantienes el atajo, sin esperar silencio al soltar.
+        {/if}
+      </p>
     </fieldset>
 
     <fieldset>

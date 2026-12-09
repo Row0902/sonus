@@ -12,8 +12,11 @@ use tokio::sync::Mutex;
 
 use crate::domain::audio::{AudioFrame, Transcript};
 use crate::domain::dictation::{Announcement, DictationState};
+use crate::domain::listening::SpeakingMoment;
 use crate::domain::model::RepoId;
-use crate::domain::ports::{AsrEngine, AudioCapture, PlatformNotifier, PortError, TextInjector};
+use crate::domain::ports::{
+    AsrEngine, AudioCapture, CaptureEvent, PlatformNotifier, PortError, TextInjector,
+};
 
 /// Receives what the flow wants announced and shown.
 ///
@@ -33,6 +36,7 @@ pub struct DictationUseCase {
     notifier: Arc<dyn PlatformNotifier>,
     observer: Arc<dyn DictationObserver>,
     frames: Arc<StdMutex<VecDeque<AudioFrame>>>,
+    speaking: Arc<StdMutex<VecDeque<SpeakingMoment>>>,
     state: DictationState,
 }
 
@@ -53,6 +57,7 @@ impl DictationUseCase {
             notifier,
             observer,
             frames: Arc::new(StdMutex::new(VecDeque::new())),
+            speaking: Arc::new(StdMutex::new(VecDeque::new())),
             state: DictationState::Idle,
         }
     }
@@ -79,7 +84,11 @@ impl DictationUseCase {
         engine.load(&repo).await
     }
 
-    /// Opens the microphone and starts collecting frames.
+    /// Opens the microphone for the first time and starts a turn.
+    ///
+    /// The device stays open while the app lives: that is what makes the pre-roll possible, because
+    /// the audio from before the key went down is already in the pipeline. When the device is
+    /// already open the pre-roll is drained into the turn instead.
     ///
     /// # Errors
     ///
@@ -90,29 +99,36 @@ impl DictationUseCase {
             return Ok(());
         }
         self.discard_buffered_frames();
-
-        let observer = Arc::clone(&self.observer);
-        let buffer = Arc::clone(&self.frames);
-        self.capture.start(Box::new(move |frame: AudioFrame| {
-            observer.on_level(frame.rms_level());
-            if let Ok(mut frames) = buffer.lock() {
-                frames.push_back(frame);
-            }
-        }))?;
-
+        self.open_capture()?;
+        self.capture.begin_turn()?;
         self.state = DictationState::Listening;
         self.announce(DictationState::Listening);
         Ok(())
     }
 
-    /// Stops the microphone, transcribes what was captured and injects the result.
+    /// Takes the openings and closings the voice detector reported since the last call.
+    ///
+    /// Active listening uses them to open and close turns on its own; push-to-talk ignores them,
+    /// because the key already says when the turn starts and ends.
+    pub fn take_speech_moments(&mut self) -> Vec<SpeakingMoment> {
+        match self.speaking.lock() {
+            Ok(mut queue) => queue.drain(..).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// Closes the turn, transcribes what was captured and injects the result.
+    ///
+    /// Closing asks the pipeline to flush before anything else, so the last words are inside the
+    /// transcript rather than in the resampler; only then does the state reach `inserted` and fall
+    /// back to `idle`.
     ///
     /// # Errors
     ///
-    /// Returns [`PortError::Audio`] when the device refuses to close, [`PortError::Engine`] when the
+    /// Returns [`PortError::Audio`] when the tail cannot be drained, [`PortError::Engine`] when the
     /// engine produces no words, and [`PortError::Injection`] when the text cannot be delivered.
     pub async fn finish(&mut self) -> Result<Transcript, PortError> {
-        if let Err(error) = self.capture.stop() {
+        if let Err(error) = self.capture.end_turn() {
             self.announce(DictationState::Error);
             return Err(error);
         }
@@ -126,18 +142,65 @@ impl DictationUseCase {
 
         self.state = DictationState::Inserted;
         self.announce(DictationState::Inserted);
+        self.state = DictationState::Idle;
+        self.announce(DictationState::Idle);
         Ok(transcript)
     }
 
-    /// Opens and closes the microphone once so the next dictation starts without the device's
-    /// start-up delay.
+    /// Opens the microphone and leaves it ready, without starting a turn.
+    ///
+    /// The pipeline keeps a pre-roll while it waits, so the turn that follows begins with the audio
+    /// from just before the key went down. Opening the device is also what pays its start-up cost,
+    /// which is why this runs as soon as a model is ready rather than on the first press.
     ///
     /// # Errors
     ///
-    /// Returns [`PortError::Audio`] when the device cannot be opened or closed; the caller may
-    /// treat that as a warning, because it costs a clipped syllable rather than a broken session.
-    pub fn warm_up_capture(&mut self) -> Result<(), PortError> {
-        self.capture.warm_up()
+    /// Returns [`PortError::Audio`] when the device cannot be opened.
+    pub fn open_capture(&mut self) -> Result<(), PortError> {
+        if self.capture.is_capturing() {
+            return Ok(());
+        }
+        self.discard_buffered_frames();
+
+        let observer = Arc::clone(&self.observer);
+        let buffer = Arc::clone(&self.frames);
+        let moments = Arc::clone(&self.speaking);
+        self.capture.start(Box::new(move |event| match event {
+            CaptureEvent::Frame(frame) => {
+                observer.on_level(frame.rms_level());
+                if let Ok(mut frames) = buffer.lock() {
+                    frames.push_back(frame);
+                }
+            }
+            CaptureEvent::SpeechStarted => {
+                if let Ok(mut queue) = moments.lock() {
+                    queue.push_back(SpeakingMoment::Started);
+                }
+            }
+            CaptureEvent::SpeechEnded => {
+                if let Ok(mut queue) = moments.lock() {
+                    queue.push_back(SpeakingMoment::Ended);
+                }
+            }
+        }))
+    }
+
+    /// Closes the microphone for good, discarding whatever was buffered.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the device refuses to close.
+    pub fn close_capture(&mut self) -> Result<(), PortError> {
+        self.discard_buffered_frames();
+        let closed = self.capture.stop();
+        self.state = DictationState::Idle;
+        closed
+    }
+
+    /// Reports whether the microphone is open.
+    #[must_use]
+    pub fn is_capturing(&self) -> bool {
+        self.capture.is_capturing()
     }
 
     /// Stops the microphone and discards what was captured.
@@ -218,17 +281,17 @@ mod tests {
     use super::*;
     use crate::domain::audio::TranscriptionEvent;
     use crate::domain::model::RepoId;
-    use crate::domain::ports::FrameSink;
+    use crate::domain::ports::CaptureSink;
 
     /// A capture device that hands the sink back, so a test can feed frames itself.
     struct StubCapture {
-        sink: Option<FrameSink>,
+        sink: Option<CaptureSink>,
         started: u32,
         stopped: u32,
     }
 
     impl AudioCapture for StubCapture {
-        fn start(&mut self, sink: FrameSink) -> Result<(), PortError> {
+        fn start(&mut self, sink: CaptureSink) -> Result<(), PortError> {
             self.started += 1;
             self.sink = Some(sink);
             Ok(())
@@ -363,7 +426,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_full_session_injects_the_transcript_and_announces_three_states() {
+    async fn a_full_session_injects_the_transcript_and_returns_to_idle() {
         let (mut use_case, injector, observer, notifier) = session(Some("hola mundo"));
 
         use_case.begin().expect("capture opens");
@@ -377,19 +440,22 @@ mod tests {
             injector.inserted.lock().expect("test mutex").as_slice(),
             ["hola mundo"]
         );
-        assert_eq!(use_case.state(), DictationState::Inserted);
+        // Inserted is reported and then released: a dictation ends at rest, not in a state that
+        // claims a window is still holding the text.
+        assert_eq!(use_case.state(), DictationState::Idle);
         assert_eq!(
             observer.states.lock().expect("test mutex").as_slice(),
             [
                 DictationState::Listening,
                 DictationState::Transcribing,
-                DictationState::Inserted
+                DictationState::Inserted,
+                DictationState::Idle
             ]
         );
         assert_eq!(
             notifier.announcements.lock().expect("test mutex").len(),
-            3,
-            "listening, transcribing and inserted are announced"
+            4,
+            "listening, transcribing, inserted and idle are announced"
         );
     }
 

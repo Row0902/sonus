@@ -1,6 +1,9 @@
 // Typed mirror of the IPC payloads declared in CONTRACT.md §6.
 // Keep this file in step with `src-tauri/src/commands/mod.rs`.
 
+/** How a dictation turn opens and closes; mirrors the backend enum. */
+export type ListeningMode = "pushToTalk" | "activeListening";
+
 export type DictationState = "idle" | "listening" | "transcribing" | "inserted" | "error";
 
 export interface DictationStatePayload {

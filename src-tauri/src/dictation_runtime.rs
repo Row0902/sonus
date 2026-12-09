@@ -14,8 +14,9 @@ use tauri_plugin_global_shortcut::ShortcutState;
 use tokio::sync::Mutex;
 
 use crate::application::dictation_usecase::{DictationObserver, DictationUseCase};
-use crate::domain::dictation::DictationState;
+use crate::domain::dictation::{DictationState, ListeningMode};
 use crate::domain::hardware::HardwareProfile;
+use crate::domain::listening::SpeakingMoment;
 use crate::domain::model::RepoId;
 use crate::domain::ports::{AsrEngine, PlatformNotifier};
 use crate::infrastructure::adapters::active_engine;
@@ -36,6 +37,8 @@ pub enum DictationCommand {
     Cancel,
     /// Load a model into the engine.
     Load(RepoId),
+    /// Choose how turns are opened and closed.
+    SetMode(ListeningMode),
     /// Stop the thread.
     Shutdown,
 }
@@ -128,6 +131,11 @@ impl DictationHandle {
         self.send(DictationCommand::Finish);
     }
 
+    /// Asks the dictation thread how turns should open and close.
+    pub fn set_mode(&self, mode: ListeningMode) {
+        self.send(DictationCommand::SetMode(mode));
+    }
+
     /// Asks the dictation thread to discard the session.
     pub fn cancel(&self) {
         self.send(DictationCommand::Cancel);
@@ -203,6 +211,7 @@ fn run_dictation_thread(
         app,
         throttle: LevelThrottle::default(),
     });
+    let mut listening_mode = ListeningMode::PushToTalk;
     let mut session = DictationUseCase::new(
         Box::new(CpalMicrophone::new()),
         engine,
@@ -211,7 +220,18 @@ fn run_dictation_thread(
         observer,
     );
 
-    while let Ok(command) = receiver.recv() {
+    loop {
+        let command = match receiver.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(command) => command,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // Active listening closes and opens turns on the voice detector's word, which is
+                // what lets a pause longer than the hangover end a phrase on its own.
+                follow_speech(&mut session, listening_mode, &runtime);
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+
         match command {
             DictationCommand::Begin => {
                 if let Err(error) = session.begin() {
@@ -228,17 +248,26 @@ fn run_dictation_thread(
                     tracing::warn!(%error, "the microphone did not close cleanly");
                 }
             }
+            DictationCommand::SetMode(mode) => {
+                listening_mode = mode;
+                tracing::info!(?mode, "the listening mode changed");
+                if mode == ListeningMode::PushToTalk {
+                    // Push-to-talk owns the turn; a leftover detection must not close it.
+                    let _ = session.take_speech_moments();
+                }
+            }
             DictationCommand::Load(repo) => {
                 let outcome = runtime.block_on(session.load_model(repo.clone()));
-                if outcome.is_ok()
-                    && let Err(error) = session.warm_up_capture()
-                {
-                    // A device that will not warm costs a clipped syllable, not a session.
-                    tracing::warn!(%error, "the microphone could not be warmed up");
-                }
                 match &outcome {
                     Ok(()) => tracing::info!(%repo, "a model is loaded and ready"),
                     Err(error) => tracing::warn!(%error, %repo, "the model could not be loaded"),
+                }
+                if outcome.is_ok()
+                    && let Err(error) = session.open_capture()
+                {
+                    // The device stays open so the next turn starts with its first syllable; failing
+                    // to open it costs that syllable, not the session.
+                    tracing::warn!(%error, "the microphone could not be opened ahead of time");
                 }
                 // The interface cannot know whether a session came up; it is told.
                 let payload = serde_json::json!({
@@ -250,7 +279,41 @@ fn run_dictation_thread(
                     tracing::warn!(%error, "no window received the load result");
                 }
             }
-            DictationCommand::Shutdown => break,
+            DictationCommand::Shutdown => {
+                if let Err(error) = session.close_capture() {
+                    tracing::warn!(%error, "the microphone did not close");
+                }
+                break;
+            }
+        }
+    }
+
+    /// Opens and closes turns while the voice detector reports them.
+    fn follow_speech(
+        session: &mut DictationUseCase,
+        listening_mode: ListeningMode,
+        runtime: &tokio::runtime::Runtime,
+    ) {
+        let moments: Vec<SpeakingMoment> = session.take_speech_moments();
+        if listening_mode != ListeningMode::ActiveListening {
+            return;
+        }
+        for moment in moments {
+            match moment {
+                SpeakingMoment::Started => {
+                    if let Err(error) = session.begin() {
+                        tracing::warn!(%error, "a detected turn did not start");
+                    }
+                }
+                SpeakingMoment::Ended => {
+                    if session.state() == DictationState::Listening
+                        && let Err(error) = runtime.block_on(session.finish())
+                    {
+                        tracing::warn!(%error, "a detected turn did not complete");
+                    }
+                }
+                SpeakingMoment::Quiet | SpeakingMoment::Continuing => {}
+            }
         }
     }
 

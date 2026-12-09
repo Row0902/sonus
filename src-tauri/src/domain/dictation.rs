@@ -5,6 +5,19 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How a dictation turn opens and closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ListeningMode {
+    /// The turn lasts while the shortcut is held: closing happens on release, without waiting for
+    /// silence, which keeps closing inside the latency limit `CONTRACT.md` sets.
+    #[default]
+    PushToTalk,
+    /// The turn opens and closes on the voice detector's word, with a silence margin so a pause
+    /// inside one idea does not split it.
+    ActiveListening,
+}
+
 /// Where a dictation session currently stands.
 ///
 /// The variants serialize to the exact strings the UI and the live region consume; see

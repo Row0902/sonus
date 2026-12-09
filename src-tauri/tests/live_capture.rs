@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use sonus::domain::audio::AudioFrame;
 use sonus::domain::ports::AudioCapture;
+use sonus::domain::ports::CaptureEvent;
 use sonus::infrastructure::cpal_mic::CpalMicrophone;
 
 #[test]
@@ -20,7 +21,9 @@ fn the_capture_reports_its_start_latency_and_its_sample_rate() {
     let opened = Instant::now();
     microphone
         .start(Box::new(move |frame| {
-            sink_frames.lock().expect("test mutex").push(frame);
+            if let CaptureEvent::Frame(frame) = frame {
+                sink_frames.lock().expect("test mutex").push(frame);
+            }
         }))
         .expect("the microphone opens");
     let open_latency = opened.elapsed();
@@ -61,7 +64,9 @@ fn the_capture_reports_its_start_latency_and_its_sample_rate() {
         let opened = Instant::now();
         again
             .start(Box::new(move |frame| {
-                sink_frames.lock().expect("test mutex").push(frame);
+                if let CaptureEvent::Frame(frame) = frame {
+                    sink_frames.lock().expect("test mutex").push(frame);
+                }
             }))
             .expect("the microphone opens again");
         while collected.lock().expect("test mutex").is_empty() {
@@ -86,7 +91,9 @@ fn warming_up_brings_the_first_frame_forward() {
     let cold = Instant::now();
     microphone
         .start(Box::new(move |frame| {
-            sink_frames.lock().expect("test mutex").push(frame);
+            if let CaptureEvent::Frame(frame) = frame {
+                sink_frames.lock().expect("test mutex").push(frame);
+            }
         }))
         .expect("the microphone opens");
     while collected.lock().expect("test mutex").is_empty() {
@@ -107,7 +114,9 @@ fn warming_up_brings_the_first_frame_forward() {
     let warm = Instant::now();
     microphone
         .start(Box::new(move |frame| {
-            sink_frames.lock().expect("test mutex").push(frame);
+            if let CaptureEvent::Frame(frame) = frame {
+                sink_frames.lock().expect("test mutex").push(frame);
+            }
         }))
         .expect("the microphone opens after warming");
     while collected.lock().expect("test mutex").is_empty() {

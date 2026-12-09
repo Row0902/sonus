@@ -367,6 +367,23 @@ fn summarise_directory(directory: &Path) -> (u64, u32, bool) {
     (bytes, files, has_onnx)
 }
 
+/// Chooses how a dictation turn opens and closes.
+///
+/// Push-to-talk is bounded by the key; active listening opens and closes on the voice detector with a
+/// silence margin, so a pause inside one idea does not split it.
+///
+/// # Errors
+///
+/// Returns the reason the mode cannot be set.
+#[tauri::command]
+pub fn set_listening_mode(
+    mode: crate::domain::dictation::ListeningMode,
+    handle: tauri::State<'_, crate::dictation_runtime::DictationHandle>,
+) -> Result<(), String> {
+    handle.set_mode(mode);
+    Ok(())
+}
+
 /// Reports download progress as it happens.
 struct EventProgress {
     app: AppHandle,

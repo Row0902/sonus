@@ -14,7 +14,8 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler as _};
 
 use crate::domain::audio::{AudioFrame, SAMPLE_RATE_HZ, SampleRateHz};
-use crate::domain::ports::{AudioCapture, FrameSink, PortError};
+use crate::domain::listening::{PRE_ROLL_SPAN, PreRoll, SpeakingMoment, VoiceActivity};
+use crate::domain::ports::{AudioCapture, CaptureEvent, CaptureSink, PortError};
 
 /// Frames buffered before one resampling call.
 ///
@@ -213,13 +214,21 @@ fn fade_envelope(index: usize, total: usize, fade: usize) -> f64 {
 /// Averages an interleaved frame block down to mono.
 #[must_use]
 pub fn mixdown_to_mono(interleaved: &[f32], channels: usize) -> Vec<f32> {
-    if channels <= 1 {
-        return interleaved.to_vec();
+    let mut mono = Vec::with_capacity(interleaved.len() / channels.max(1) + 1);
+    mixdown_into(interleaved, channels, &mut mono);
+    mono
+}
+
+/// Mixes interleaved samples into mono, reusing the destination buffer.
+///
+/// The pipeline calls this once per block on its own thread, so it allocates nothing after the first
+/// block has sized the buffer.
+fn mixdown_into(interleaved: &[f32], channels: usize, destination: &mut Vec<f32>) {
+    let channels = channels.max(1);
+    for frame in interleaved.chunks(channels) {
+        let sum: f32 = frame.iter().sum();
+        destination.push(sum / frame.len() as f32);
     }
-    interleaved
-        .chunks_exact(channels)
-        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-        .collect()
 }
 
 /// Converts signed 16-bit samples to the `-1.0..=1.0` range.
@@ -243,25 +252,70 @@ pub fn from_unsigned_sixteen_bit(samples: &[u16]) -> Vec<f32> {
         .collect()
 }
 
+/// What the device callback and the application send to the capture pipeline.
+enum PipelineCommand {
+    /// Interleaved samples straight from the device.
+    Block(Vec<f32>),
+    /// Open a turn: the pre-roll goes first, so the first syllable is kept.
+    BeginTurn,
+    /// Close the turn and acknowledge once the resampler has been flushed.
+    EndTurn(std::sync::mpsc::SyncSender<()>),
+    /// Leave the pipeline for good.
+    Shutdown(std::sync::mpsc::SyncSender<()>),
+}
+
+/// Buffers kept in flight between the callback and the worker.
+///
+/// The callback takes one, fills it and sends it; the worker sends it back. With no buffer free the
+/// callback drops the block instead of blocking the audio thread, which is the only acceptable
+/// failure when the alternative is a glitch in every other application on the machine.
+const PIPELINE_BUFFERS: usize = 32;
+
+/// Room for one device block; a longer block is dropped rather than grown in the callback.
+const BLOCK_CAPACITY: usize = 16_384;
+
 /// Opens the default microphone and delivers 16 kHz mono frames.
+///
+/// The audio callback does no work beyond copying samples into a recycled buffer: mixing to mono,
+/// resampling, the voice decision and the chunking all happen on the pipeline thread. That is what
+/// keeps the device callback short enough to never miss a period, which would drop audio.
 ///
 /// The stream is bound to the thread that opened it, which is why [`AudioCapture`] does not require
 /// `Send`.
 #[derive(Default)]
 pub struct CpalMicrophone {
     stream: Option<cpal::Stream>,
+    commands: Option<std::sync::mpsc::SyncSender<PipelineCommand>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    dropped_blocks: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CpalMicrophone {
     /// Builds an idle microphone. Nothing is opened until [`AudioCapture::start`].
     #[must_use]
     pub fn new() -> Self {
-        Self { stream: None }
+        Self::default()
+    }
+
+    /// Returns how many blocks the callback had to drop because the pipeline was behind.
+    #[must_use]
+    pub fn dropped_blocks(&self) -> u64 {
+        self.dropped_blocks
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Sends one command, reporting a closed pipeline instead of panicking on it.
+    fn send(&self, command: PipelineCommand) -> Result<(), PortError> {
+        self.commands
+            .as_ref()
+            .ok_or_else(|| PortError::Audio("the microphone is not open".to_owned()))?
+            .send(command)
+            .map_err(|_| PortError::Audio("the capture pipeline stopped".to_owned()))
     }
 }
 
 impl AudioCapture for CpalMicrophone {
-    fn start(&mut self, sink: FrameSink) -> Result<(), PortError> {
+    fn start(&mut self, sink: CaptureSink) -> Result<(), PortError> {
         if self.stream.is_some() {
             return Err(PortError::Audio(
                 "the microphone is already open".to_owned(),
@@ -281,48 +335,79 @@ impl AudioCapture for CpalMicrophone {
         let config = supported.config();
         let channels = usize::from(config.channels);
         let rate = SampleRateHz::new(config.sample_rate);
+        let converter = SixteenKilohertzResampler::for_source_rate(rate)?;
+
+        let (send_command, commands) = std::sync::mpsc::sync_channel(PIPELINE_BUFFERS);
+        let (send_buffer, buffers) = std::sync::mpsc::sync_channel::<Vec<f32>>(PIPELINE_BUFFERS);
+        for _ in 0..PIPELINE_BUFFERS {
+            send_buffer
+                .try_send(Vec::with_capacity(BLOCK_CAPACITY))
+                .map_err(|_| {
+                    PortError::Audio("the capture buffers cannot be created".to_owned())
+                })?;
+        }
+
+        let dropped = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let worker_dropped = std::sync::Arc::clone(&dropped);
+        self.dropped_blocks = std::sync::Arc::clone(&dropped);
+        self.worker = Some(
+            std::thread::Builder::new()
+                .name("sonus-capture".to_owned())
+                .spawn(move || {
+                    run_pipeline(
+                        converter,
+                        sink,
+                        commands,
+                        send_buffer,
+                        channels,
+                        worker_dropped,
+                    );
+                })
+                .map_err(|error| {
+                    PortError::Audio(format!("the capture thread did not start: {error}"))
+                })?,
+        );
+
+        let send_blocks = send_command.clone();
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => {
-                let mut converter = SixteenKilohertzResampler::for_source_rate(rate)?;
-                let mut sink = sink;
-                device.build_input_stream::<f32, _, _>(
-                    config,
-                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                        deliver(&mut converter, mixdown_to_mono(data, channels), &mut sink);
-                    },
-                    report_device_error,
-                    None,
-                )
-            }
-            SampleFormat::I16 => {
-                let mut converter = SixteenKilohertzResampler::for_source_rate(rate)?;
-                let mut sink = sink;
-                device.build_input_stream::<i16, _, _>(
-                    config,
-                    move |data: &[i16], _: &cpal::InputCallbackInfo| {
-                        let mono = mixdown_to_mono(&from_signed_sixteen_bit(data), channels);
-                        deliver(&mut converter, mono, &mut sink);
-                    },
-                    report_device_error,
-                    None,
-                )
-            }
-            SampleFormat::U16 => {
-                let mut converter = SixteenKilohertzResampler::for_source_rate(rate)?;
-                let mut sink = sink;
-                device.build_input_stream::<u16, _, _>(
-                    config,
-                    move |data: &[u16], _: &cpal::InputCallbackInfo| {
-                        let mono = mixdown_to_mono(&from_unsigned_sixteen_bit(data), channels);
-                        deliver(&mut converter, mono, &mut sink);
-                    },
-                    report_device_error,
-                    None,
-                )
-            }
+            SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
+                config,
+                move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    hand_over(data.iter().copied(), &send_blocks, &buffers, &dropped);
+                },
+                report_device_error,
+                None,
+            ),
+            SampleFormat::I16 => device.build_input_stream::<i16, _, _>(
+                config,
+                move |data: &[i16], _: &cpal::InputCallbackInfo| {
+                    hand_over(
+                        data.iter().map(|sample| f32::from(*sample) / 32_768.0),
+                        &send_blocks,
+                        &buffers,
+                        &dropped,
+                    );
+                },
+                report_device_error,
+                None,
+            ),
+            SampleFormat::U16 => device.build_input_stream::<u16, _, _>(
+                config,
+                move |data: &[u16], _: &cpal::InputCallbackInfo| {
+                    hand_over(
+                        data.iter()
+                            .map(|sample| (f32::from(*sample) - 32_768.0) / 32_768.0),
+                        &send_blocks,
+                        &buffers,
+                        &dropped,
+                    );
+                },
+                report_device_error,
+                None,
+            ),
             other => {
                 return Err(PortError::Audio(format!(
-                    "the microphone delivers {other:?}, which this build does not convert"
+                    "the microphone uses an unsupported sample format: {other:?}"
                 )));
             }
         }
@@ -331,17 +416,39 @@ impl AudioCapture for CpalMicrophone {
         stream
             .play()
             .map_err(|error| PortError::Audio(format!("cannot start the microphone: {error}")))?;
+
         self.stream = Some(stream);
+        self.commands = Some(send_command);
         Ok(())
     }
 
+    fn begin_turn(&mut self) -> Result<(), PortError> {
+        self.send(PipelineCommand::BeginTurn)
+    }
+
+    fn end_turn(&mut self) -> Result<(), PortError> {
+        let (acknowledge, acknowledged) = std::sync::mpsc::sync_channel(1);
+        self.send(PipelineCommand::EndTurn(acknowledge))?;
+        acknowledged
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(|_| PortError::Audio("the capture pipeline did not close the turn".to_owned()))
+    }
+
     fn stop(&mut self) -> Result<(), PortError> {
-        match self.stream.take() {
-            Some(stream) => stream
-                .pause()
-                .map_err(|error| PortError::Audio(format!("cannot stop the microphone: {error}"))),
-            None => Ok(()),
+        if let Some(stream) = self.stream.take() {
+            stream.pause().map_err(|error| {
+                PortError::Audio(format!("cannot stop the microphone: {error}"))
+            })?;
         }
+        if let Some(commands) = self.commands.take() {
+            let (acknowledge, acknowledged) = std::sync::mpsc::sync_channel(1);
+            let _ = commands.send(PipelineCommand::Shutdown(acknowledge));
+            let _ = acknowledged.recv_timeout(std::time::Duration::from_secs(2));
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        Ok(())
     }
 
     fn is_capturing(&self) -> bool {
@@ -352,20 +459,144 @@ impl AudioCapture for CpalMicrophone {
         if self.is_capturing() {
             return Ok(());
         }
-        self.start(Box::new(|_frame| {}))?;
+        self.start(Box::new(|_event| {}))?;
         self.stop()
     }
 }
 
-/// Pushes one block of mono samples through the converter and hands the frames to the sink.
-fn deliver(converter: &mut SixteenKilohertzResampler, mono: Vec<f32>, sink: &mut FrameSink) {
-    match converter.push(&mono) {
-        Ok(frames) => {
-            for frame in frames {
-                sink(frame);
+/// Moves one device block into a recycled buffer and hands it over without blocking or allocating.
+///
+/// This runs on the audio thread: no locks, no heap growth, no waiting. A block that finds no free
+/// buffer is counted and dropped, because blocking here would glitch every other application that
+/// shares the device.
+fn hand_over<I>(
+    samples: I,
+    blocks: &std::sync::mpsc::SyncSender<PipelineCommand>,
+    recycled: &std::sync::mpsc::Receiver<Vec<f32>>,
+    dropped: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+) where
+    I: Iterator<Item = f32>,
+{
+    let Some(mut buffer) = recycled.try_recv().ok() else {
+        dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return;
+    };
+    buffer.clear();
+    for sample in samples {
+        if buffer.len() == buffer.capacity() {
+            dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            break;
+        }
+        buffer.push(sample);
+    }
+
+    if blocks.try_send(PipelineCommand::Block(buffer)).is_err() {
+        // The pipeline is behind: the block is lost rather than the audio thread stalled.
+        dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Owns the resampler, the pre-roll and the voice detector, on its own thread.
+fn run_pipeline(
+    mut converter: SixteenKilohertzResampler,
+    mut sink: CaptureSink,
+    commands: std::sync::mpsc::Receiver<PipelineCommand>,
+    recycle: std::sync::mpsc::SyncSender<Vec<f32>>,
+    channels: usize,
+    dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) {
+    let mut pre_roll = PreRoll::for_span(PRE_ROLL_SPAN, SampleRateHz::new(16_000));
+    let mut activity = VoiceActivity::with_margin(
+        std::time::Duration::from_millis(800),
+        std::time::Duration::from_millis(16),
+    );
+    let mut turn_open = false;
+    let mut mono: Vec<f32> = Vec::with_capacity(BLOCK_CAPACITY);
+
+    while let Ok(command) = commands.recv() {
+        match command {
+            PipelineCommand::Block(interleaved) => {
+                mono.clear();
+                mixdown_into(&interleaved, channels, &mut mono);
+                let _ = recycle.try_send(interleaved);
+
+                match converter.push(&mono) {
+                    Ok(frames) => {
+                        for frame in frames {
+                            observe_frame(
+                                &frame,
+                                &mut pre_roll,
+                                &mut activity,
+                                &mut turn_open,
+                                &mut sink,
+                            );
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "a captured block was dropped"),
+                }
+            }
+            PipelineCommand::BeginTurn => {
+                turn_open = true;
+                let mut carried = Vec::new();
+                pre_roll.drain_into(&mut carried);
+                if !carried.is_empty() {
+                    sink(CaptureEvent::Frame(AudioFrame::new(carried)));
+                }
+            }
+            PipelineCommand::EndTurn(acknowledge) => {
+                // Everything still inside the resampler belongs to this turn.
+                if let Ok(frames) = converter.flush() {
+                    for frame in frames {
+                        sink(CaptureEvent::Frame(frame));
+                    }
+                }
+                turn_open = false;
+                activity.close_now();
+                pre_roll.clear();
+                let _ = acknowledge.try_send(());
+            }
+            PipelineCommand::Shutdown(acknowledge) => {
+                let _ = dropped;
+                let _ = acknowledge.try_send(());
+                break;
             }
         }
-        Err(error) => tracing::warn!(%error, "a captured block was dropped"),
+    }
+}
+
+/// Feeds one 16 kHz frame through the pre-roll, the detector and the sink.
+fn observe_frame(
+    frame: &AudioFrame,
+    pre_roll: &mut PreRoll,
+    activity: &mut VoiceActivity,
+    turn_open: &mut bool,
+    sink: &mut CaptureSink,
+) {
+    let moment = activity.observe(frame.samples());
+
+    if !*turn_open {
+        if moment != SpeakingMoment::Started {
+            pre_roll.push(frame.samples());
+            return;
+        }
+        // Speech began on its own: the turn starts with what was said before it was detected, and
+        // this frame follows once, not twice, which is why it never enters the pre-roll.
+        *turn_open = true;
+        let mut carried = Vec::new();
+        pre_roll.drain_into(&mut carried);
+        if !carried.is_empty() {
+            sink(CaptureEvent::Frame(AudioFrame::new(carried)));
+        }
+        sink(CaptureEvent::SpeechStarted);
+        sink(CaptureEvent::Frame(frame.clone()));
+        return;
+    }
+
+    sink(CaptureEvent::Frame(frame.clone()));
+    if moment == SpeakingMoment::Ended {
+        sink(CaptureEvent::SpeechEnded);
+        *turn_open = false;
+        pre_roll.clear();
     }
 }
 
@@ -498,6 +729,63 @@ mod tests {
                 .flush()
                 .expect("an empty flush cannot fail")
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_turn_opens_with_the_audio_captured_before_speech_was_detected() {
+        let mut pre_roll = PreRoll::for_span(PRE_ROLL_SPAN, SampleRateHz::new(16_000));
+        let mut activity = VoiceActivity::with_margin(
+            std::time::Duration::from_millis(800),
+            std::time::Duration::from_millis(16),
+        );
+        let mut turn_open = false;
+        let recorded: std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink_log = std::sync::Arc::clone(&recorded);
+        let mut sink: CaptureSink = Box::new(move |event| {
+            if let Ok(mut log) = sink_log.lock() {
+                match event {
+                    CaptureEvent::Frame(frame) => log.push(("frame", frame.samples().len())),
+                    CaptureEvent::SpeechStarted => log.push(("started", 0)),
+                    CaptureEvent::SpeechEnded => log.push(("ended", 0)),
+                }
+            }
+        });
+        let quiet = AudioFrame::new(vec![0.0; 256]);
+
+        for _ in 0..3 {
+            observe_frame(
+                &quiet,
+                &mut pre_roll,
+                &mut activity,
+                &mut turn_open,
+                &mut sink,
+            );
+        }
+        assert!(!turn_open, "silence alone does not open a turn");
+        assert_eq!(pre_roll.len(), 3 * 256, "the pre-roll keeps what it heard");
+
+        observe_frame(
+            &AudioFrame::new(vec![0.2; 256]),
+            &mut pre_roll,
+            &mut activity,
+            &mut turn_open,
+            &mut sink,
+        );
+
+        let log = recorded.lock().expect("test mutex").clone();
+        assert!(turn_open);
+        assert_eq!(
+            log[0],
+            ("frame", 3 * 256),
+            "the pre-roll is delivered first"
+        );
+        assert_eq!(log[1], ("started", 0));
+        assert_eq!(
+            log[2],
+            ("frame", 256),
+            "then the frame that crossed the threshold"
         );
     }
 

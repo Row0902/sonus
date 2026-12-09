@@ -8,5 +8,6 @@ pub mod audio;
 pub mod dictation;
 pub mod genai_speech;
 pub mod hardware;
+pub mod listening;
 pub mod model;
 pub mod ports;

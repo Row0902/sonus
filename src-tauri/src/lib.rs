@@ -53,6 +53,7 @@ pub fn run() {
             commands::download_model,
             commands::installed_models,
             commands::activate_model,
+            commands::set_listening_mode,
         ])
         .setup(|app| {
             // The HUD starts hidden and follows every later state change.
@@ -114,6 +115,7 @@ pub fn run() {
                                 dictation.cancel()
                             }
                             crate::dictation_runtime::DictationCommand::Shutdown
+                            | crate::dictation_runtime::DictationCommand::SetMode(_)
                             | crate::dictation_runtime::DictationCommand::Load(_) => {}
                         }
                     }

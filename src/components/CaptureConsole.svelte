@@ -72,10 +72,6 @@
 
       <div class="toggle-grid">
         <label class="toggle-row">
-          <input type="checkbox" bind:checked={behaviour.restoreClipboard} />
-          Portapapeles
-        </label>
-        <label class="toggle-row">
           <input type="checkbox" bind:checked={behaviour.autoEnter} />
           Enter automático
         </label>

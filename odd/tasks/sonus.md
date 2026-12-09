@@ -480,3 +480,30 @@ pierde; la proporción se comprueba con la tolerancia del filtro), porque la ant
 frame y ocultaba justamente eso.
 Medido en el dispositivo real y fijado con prueba: primer frame **653 ms** en frío frente a **122 ms**
 precalentado.
+
+L24 (petición del usuario, verbatim): «Implementa y optimiza el pipeline de captura de audio, detección de
+voz/silencio, remuestreo a 16 kHz mono f32 y cierre de transcripción en Sonus para Push-to-Talk y escucha
+activa, garantizando que no se recorten palabras ni frases al inicio o al final…» más «Actualiza Sonus para
+que la inyección de texto no pase nunca por el portapapeles».
+Entregado: (a) pre-roll de 300 ms en `domain/listening.rs` (búfer circular dimensionado al abrir, sin crecer,
+que entrega lo hablado antes de que el detector notara la voz); (b) `VoicActivity` con dos umbrales (-45
+dBFS abre, -50 cierra) y margen de 800 ms, de modo que una respiración no parte la frase; (c) el callback
+de `cpal` ya no remuestrea ni asigna: toma un búfer reciclado de una lista, copia y lo entrega por un canal
+acotado sin bloquear, y si no hay búfer libre descuenta y pierde el bloque en vez de bloquear el hilo de
+audio; (d) hilo dedicado `sonus-capture` que hace mono, `rubato` a 16 kHz, pre-roll, VAD y entrega de
+`AudioFrame`; (e) turnos explícitos en el puerto (`begin_turn`/`end_turn`) con acuse tras vaciar el
+resampler, de modo que al soltar el atajo el cierre no espera silencio y el texto ya contiene la cola; el
+estado emite `inserted` y vuelve a `idle`; (f) escucha activa: los momentos del detector viajan al hilo de
+dictado y abren y cierran turnos solos, con selector en Ajustes y comando `set_listening_mode`; el
+micrófono queda abierto mientras el modelo está cargado, que es lo que hace posible el pre-roll, y se cierra
+al descargarlo.
+Correcciones que las pruebas encontraron, no cosmética: la trama que cruzaba el umbral se entregaba **dos
+veces** (una dentro del pre-roll y otra fuera); el uso de `finish` dejó el estado en `inserted` para siempre;
+y la prueba de la cola fijaba el tamaño del bloque en vez de la propiedad «nada se pierde».
+Portapapeles: la inyección escribe con eventos de teclado y nunca lo toca; se retiró el interruptor
+"Portapapeles" de la consola de captura, que ya no describía nada real, y `CONTRACT.md` §1 lo exige con
+verificación mecánica.
+Evidencia: 123 pruebas (apagada) y 141 (con `asr-onnx`), clippy sin lints en ambas configuraciones, `fmt`
+limpio, `svelte-check` 0/0, `npm run build` OK, `scripts/contract-check.sh` PASA.
+Pendiente declarado: el VAD es de energía, no el `silero_vad.onnx` que el checkpoint trae; DirectML sigue sin
+probarse para estos grafos.
