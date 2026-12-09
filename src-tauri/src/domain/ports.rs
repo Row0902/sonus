@@ -99,7 +99,10 @@ pub trait ModelHub: Send + Sync {
 pub type FrameSink = Box<dyn FnMut(AudioFrame) + Send + 'static>;
 
 /// Opens and closes the microphone.
-pub trait AudioCapture: Send {
+///
+/// Not `Send`: a device stream is bound to the thread and COM apartment that opened it, so the
+/// implementation is created, started and stopped on one thread. `CONTRACT.md` §5 records that.
+pub trait AudioCapture {
     /// Opens the device and starts delivering frames to the sink.
     ///
     /// # Errors

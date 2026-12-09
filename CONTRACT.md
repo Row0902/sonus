@@ -91,7 +91,7 @@ authority at build time.
 | `HardwareProbe` | Report CPU topology, RAM, and GPU class | Returned `HardwareProfile` is immutable evidence; no caller re-probes to justify a different decision |
 | `ModelHub` | List files for a `repo_id`, download with progress | Never writes outside the models directory; partial downloads never become visible as complete |
 | `AsrEngine` | Stream `AudioFrame`s and emit `TranscriptionEvent`s | Never blocks the audio callback thread; unloading releases ONNX sessions deterministically |
-| `AudioCapture` | Deliver 16 kHz mono `f32` frames | One active session; stop always releases the device |
+| `AudioCapture` | Deliver 16 kHz mono `f32` frames | One active session; stop always releases the device; not `Send`, because a device stream is bound to the thread and COM apartment that opened it |
 | `TextInjector` | Insert text into the focused window | Clipboard is restored on every exit path, including errors |
 | `PlatformNotifier` | Announce state to the OS accessibility layer | Notification failure never aborts dictation |
 
@@ -146,7 +146,7 @@ sessions after the configured idle window.
 | L4 | Frontend production build errors | 0 | Enforced | `npm run build` |
 | L5 | HUD window `focusable` | `false` | Enforced | `scripts/contract-check.sh` |
 | L6 | Nesting depth per function | 2 | Judgement | review by the maintainer |
-| L7 | Audio frame format | 16 kHz, mono, `f32` | Enforced | unit test on the resampler |
+| L7 | Audio frame format | 16 kHz, mono, `f32` | Enforced | `cpal_mic` tests: 48 kHz in, 16 kHz out, level preserved |
 | L8 | Dedicated-GPU VRAM floor for `fp16` | 2048 MB | Enforced | unit test on `model_selector` |
 | L9 | Free-RAM floor for `int4` | 4096 MB | Enforced | unit test on `model_selector` |
 | L10 | Inference threads | 50–75 % of physical cores, min 1 | Enforced | unit test on the thread budget |
@@ -191,6 +191,13 @@ sessions after the configured idle window.
 - Toolchain floor raised to Rust 1.100 at the maintainer's request on 2026-12-09; the installed toolchain is
   1.100.1, so `rust-version` states 1.100 rather than the older 1.85 floor, and edition 2024 is fully
   supported there.
+- Audio adapter verified against the installed crates on 2026-12-09, not against memory: `cpal 0.18` takes
+  `build_input_stream(config, data, error, timeout)`, delivers `config.sample_rate` as a plain `u32`, calls
+  the error callback with `cpal::Error`, and its `Stream` is not `Send`, so the `AudioCapture` port dropped
+  that bound; `rubato 5.1` replaced the slice API with `Fft::<f32>::new(rate_in, rate_out, chunk, channels,
+  FixedSync::Input)` plus `process_into_buffer` over `audioadapter_buffers::direct::InterleavedSlice`, and its
+  `fft_resampler` feature is on by default. A tail flush was required: without it the last few milliseconds
+  of an utterance are dropped, and the first test caught exactly that.
 - Skill audit on 2026-12-09, after the maintainer asked whether the global skills were in use. The index of
   `rust-skills` had been read, but not the individual rules; opening the five that bear on the delivered code
   produced four corrections: `ByteCount` replaced loose `u64` byte sizes (`api-newtype-safety`, and the

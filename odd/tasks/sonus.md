@@ -211,3 +211,16 @@ constante `SAMPLE_RATE_HZ`, y borrado del envoltorio `PartError`, que solo reenv
 Además: lints preventivos `await_holding_lock`/`await_holding_refcell_ref` y `cargo fmt --check` como L20.
 Evidencia tras los cambios: 51 pruebas verdes, `cargo clippy --all-targets -- -D warnings` sin lints,
 `scripts/contract-check.sh` PASA. Espacio en disco: 208 G libres.
+
+L9 (Fase 4, primera rebanada: captura y conversión de audio): `infrastructure/cpal_mic.rs` con
+`SixteenKilohertzResampler` (buffers de 1024 frames, `Fft` de rubato 5.1 con `FixedSync::Input`, flush del
+tail), `CpalMicrophone` sobre `cpal 0.18` (formatos f32/i16/u16, error de dispositivo registrado sin abortar),
+`CueTone::START`/`STOP` sintetizados en memoria con fundido de 5 ms y `play_cue_tone` por el dispositivo de
+salida. APIs verificadas en el código fuente instalado, no de memoria: en cpal 0.18 `config.sample_rate` es un
+`u32` plano, el callback de error recibe `cpal::Error`, y `Stream` no es `Send`, por lo que el puerto
+`AudioCapture` perdió esa cota y `CONTRACT.md` §5 lo declara. En rubato 5.1 la API de slices desapareció:
+`Fft::<f32>::new(rate_in, rate_out, chunk, canales, FixedSync::Input)` +
+`process_into_buffer` sobre `audioadapter_buffers::direct::InterleavedSlice`. El primer test detectó que sin
+flush se perdían los últimos milisegundos del dictado; se añadió `flush()` con dos pruebas.
+Evidencia: 62 pruebas verdes, `cargo clippy --all-targets -- -D warnings` sin lints, `cargo fmt --check`
+limpio, `scripts/contract-check.sh` PASA. Quedan sin usar `arboard` y `enigo` (siguiente rebanada).
