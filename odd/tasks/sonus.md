@@ -1,0 +1,113 @@
+# Sonus — dictado por voz global, offline, accesible y extensible
+
+Aplicación de escritorio nativa (Tauri v2 + Rust Edition 2024 + Tailwind CSS v4.3) con soporte completo en
+Windows 11 y arquitectura hexagonal aislada por `#[cfg(target_os = ...)]` para Linux y macOS futuros.
+Pines de dependencias verificados en `CONTRACT.md` §2; toda desviación respecto al brief está registrada en el Log.
+
+## Specs
+
+S1. Stack obligatorio: Tauri v2, Rust Edition 2024, Tailwind CSS v4.3+, Vite + TypeScript vanilla. Las
+   versiones exactas de cada dependencia son las verificadas contra crates.io/npm y fijadas en `CONTRACT.md`
+   §2 (tabla de pines); ninguna versión no verificada entra a `Cargo.toml` ni a `package.json`.
+
+S2. Identidad: nombre de app `Sonus`; crate y binario `name = "sonus"`; identificador Tauri
+   `dev.rowellurbaezreyes.sonus`; directorio de modelos `app_data_dir()/models/`
+   (`%APPDATA%\dev.rowellurbaezreyes.sonus\models\`).
+
+S3. Aislamiento hexagonal: `domain/` y `application/` no pueden nombrar APIs de sistema operativo, crates de
+   plataforma (`windows`, `enigo`, `arboard`, `cpal`) ni `tauri`. Los traits viven en `domain/ports.rs`:
+   `HardwareProbe`, `ModelHub`, `AsrEngine`, `AudioCapture`, `TextInjector`, `PlatformNotifier`.
+   `infrastructure/platform/mod.rs` re-exporta adaptadores por `#[cfg(target_os = "...")]`; `windows.rs`
+   completo (DXGI + UIA) y `linux.rs` / `macos.rs` estructuralmente listos sin `unimplemented!()` en rutas
+   alcanzables en Windows.
+
+S4. Accesibilidad nativa primero: HTML5 semántico estricto (`<main>`, `<nav>`, `<section>`, `<button>`,
+   `<dialog>`, `<progress>`, `<fieldset>`, `<legend>`), cero `div` interactivos falsos; estados del dictado
+   anunciados con regiones `aria-live="polite"` / `aria-live="assertive"` y los textos exactos
+   `"Sonus escuchando"`, `"Transcribiendo"`, `"Texto insertado"`; progreso de descarga de Hugging Face
+   anunciado por `aria-live` sin saturar por frame de RMS. Anillo de foco
+   `focus-visible:outline-2` de alto contraste, orden de tabulación lógico, `Escape` cierra modales y cancela
+   dictado, cero trampas de foco. La ventana HUD flotante declara `focusable: false` y nunca roba el foco.
+
+S5. Windows nativo: notificaciones a lectores de pantalla con `UiaRaiseNotificationEvent` (crate `windows`) y
+   tonos sutiles de inicio/fin de captura generados en memoria con `cpal`, configurables y desactivables.
+
+S6. Heurística ASR en tiempo real y bajo impacto (`model_selector.rs`): prioridad streaming sobre batch
+   (`nemotron-3.5-asr-streaming`, `parakeet-tdt`, `moonshine-streaming`); GPU dedicada (DirectML y VRAM
+   >= 2048 MB) prioriza `fp16`; CPU o gráficos integrados prioriza `int8`/`q8`, y `int4` cuando la RAM libre
+   es < 4 GB; el resultado se expone como `RealtimePriorityScore`.
+
+S7. Ciclo de vida y bajo impacto: idle-unload configurable (por defecto 10 minutos), objetivo en reposo
+   < 25 MB de RAM y 0 % CPU, VAD ligero que filtra silencio antes del encoder, e `intra_op_num_threads`
+   limitado al 50–75 % de los núcleos físicos reales para no degradar a NVDA/Narrator.
+
+S8. Cliente Hugging Face desacoplado (`hf_client.rs`): inspección dinámica de archivos y cuantizaciones de
+   cualquier `repo_id` y descarga por streaming con progreso emitido como evento.
+
+S9. Entrega: 5 fases secuenciales; ninguna avanza sin `cargo check`, `cargo clippy -- -D warnings` y
+   `npm run build` limpios más su commit. Conventional Commits; repositorio `Row0902/sonus` público como
+   `origin`, rama `main`, `git push -u origin main`.
+
+S10. Disciplina Rust: sin `unwrap()` / `expect()` en rutas de producción, errores con `thiserror` y `?`,
+   newtypes para valores semánticos, type-state donde aplique, máximo 2 niveles de anidamiento, SRP.
+
+## Tasks
+
+- T1 · Fase 1 · S1, S9 · inline · `chore:` + `docs:` — `CONTRACT.md`, git, repo remoto, push inicial
+- T2 · Fase 2a · S1, S2, S4, S9 · inline — scaffolding Tauri v2 + Vite TS + Tailwind 4.3 (`feat:`)
+- T3 · Fase 2b · S3, S5, S10 · writers paralelos — `domain/`, `ports`, adaptadores de plataforma (`feat:`)
+- T4 · Fase 3 · S6, S8 · writer — `hf_client.rs` + `model_selector.rs` con tests (`feat:`)
+- T5 · Fase 4 · S7, S10 · writer — audio `cpal`+`rubato`, adaptadores ASR, idle-unload, inyección (`feat:`)
+- T6 · Fase 5 · S4, S5, S9 · inline + verificación — UI accesible, HUD, clippy/test/build, push (`feat:`)
+
+## Log
+
+L1 (solicitud original, verbatim):
+# Objetivo
+Construir **Sonus** (`sonus`), una aplicación de escritorio nativa, accesible, extensible y 100 % offline de dictado por voz global ("push-to-talk" y "toggle"), inspirada en FUTO Voice Input, utilizando **Tauri v2**, **Rust (Edition 2024)** y **Tailwind CSS v4.3+**.
+
+Implementaremos primero el soporte completo para **Windows 11**, pero toda la arquitectura debe estar estrictamente aislada mediante puertos hexagonales y compilación condicional (`#[cfg(target_os = ...)]`) para permitir soporte futuro en **Linux (Wayland/X11 + AT-SPI)** y **macOS (VoiceOver/CoreGraphics)** sin modificar el dominio ni la capa de aplicación.
+
+# Protocolo de Skills, Contratos y Control de Versiones (Obligatorio antes de codificar)
+1. Verificación de Skills Globales: inspeccionar y cargar las skills globales de Rust idiomático y `contract-creator`; aplicar Newtypes, Type-State, max 2 niveles de anidamiento, sin `unwrap()`/`expect()` en producción, SRP.
+2. Spec-Driven & Contract-First (`contract-creator`): generar `CONTRACT.md` en la raíz con invariantes, contratos de puertos hexagonales, esquema de eventos IPC de Tauri, comportamiento del motor ASR en tiempo real y criterios de aceptación de accesibilidad.
+3. Inicialización del Repositorio y GitHub (`gh`): `git init` (rama `main`), `.gitignore` Rust/Tauri/Node, commits atómicos Conventional Commits (`chore:`, `docs:`, `feat:`, `refactor:`, `test:`); verificar `gh auth status` y ejecutar `gh repo create Row0902/sonus --public --source=. --remote=origin` (o `--private`), vincular `origin` y `git push -u origin main`.
+4. Ejecución por Fases: 5 fases secuenciales y verificables; no avanzar sin `cargo check` / `cargo clippy -- -D warnings` / `npm run build` limpios y su commit.
+
+# Identidad y Metadatos
+Nombre `Sonus`; binario/crate `sonus` (`src-tauri/Cargo.toml` -> `name = "sonus"`); identificador Tauri `dev.rowellurbaezreyes.sonus`; datos/modelos `app_data_dir()/models/` (Windows: `%APPDATA%\dev.rowellurbaezreyes.sonus\models\`).
+
+# Stack Tecnológico y Versiones Verificadas (Diciembre 2026)
+Backend: Rust Edition 2024; `tauri = "2.13"` (`tauri-build = "2.5"`); plugins `tauri-plugin-global-shortcut = "2.4"`, `tauri-plugin-store = "2.2"`, `tauri-plugin-notification = "2.2"`; `ort = { version = "2.0.0-rc.14", features = ["directml", "download-binaries"] }`; `parakeet-rs = "0.4.4"` (streaming nativo en `nemotron-3.5-asr-streaming-0.6b-onnx` y `parakeet-tdt`); `tokenizers = "0.21"`; `sysinfo = "0.33"`; `[target.'cfg(windows)'.dependencies] windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_UI_Accessibility"] }`; `reqwest = { version = "0.12", features = ["json", "stream"] }`; `futures-util = "0.3"`; `cpal = "0.15"`; `rubato = "0.16"`; `enigo = "0.6"`; `arboard = "3.4"`; `tokio = { version = "1", features = ["full"] }`; `serde`, `serde_json`, `thiserror = "2"`, `async-trait = "0.1"`.
+Frontend: Vite + TypeScript vanilla; `tailwindcss = "^4.3.5"` con `@tailwindcss/vite = "^4.1"` (`@import "tailwindcss";` y `@theme`); `@tauri-apps/api = "^2.13"`, `@tauri-apps/plugin-global-shortcut = "^2.4"`, `@tauri-apps/plugin-store = "^2.2"`.
+
+# Requerimientos Críticos de Diseño
+1. Accesibilidad Nativa First-Class (NVDA, Narrator, Orca, VoiceOver): HTML5 semántico estricto (`<main>`, `<nav>`, `<section>`, `<button>`, `<dialog>`, `<progress>`, `<fieldset>`, `<legend>`), sin `div` interactivos falsos; `aria-live="polite"` / `aria-live="assertive"` para el HUD y estados ("Sonus escuchando", "Transcribiendo", "Texto insertado", progreso HF) sin saturar por frame de RMS; en Windows `UiaRaiseNotificationEvent` vía crate `windows` y pitidos sutiles con `cpal`; foco: orden lógico, `focus-visible:outline-2` de alto contraste, `Escape` cierra modales/cancela dictado, cero trampas de foco; HUD con `focusable: false` para no robar el foco.
+2. Priorización en Tiempo Real y Bajo Impacto: streaming sobre batch (`nemotron-3.5-asr-streaming`, `parakeet-tdt`, `moonshine-streaming`), latencia percibida < 200 ms; GPU dedicada (DirectML / VRAM >= 2048 MB) prioriza `fp16`, CPU/integrados prioriza `int8`/`q8` (`int4` si RAM libre < 4 GB) aprovechando AVX2; idle unload configurable (ej. 10 min) para < 25 MB RAM y 0 % CPU en reposo; VAD ligero antes del encoder; `intra_op_num_threads` al 50–75 % de núcleos físicos.
+3. Arquitectura Cross-Platform Desacoplada: lista completa de archivos (CONTRACT.md, package.json, Cargo.toml, tauri.conf.json, capabilities/default.json, domain/{hardware,model,audio,ports}.rs, application/{model_selector,runtime_manager,dictation_usecase}.rs, infrastructure/platform/{mod,windows,linux,macos}.rs, infrastructure/{hf_client.rs,adapters/{mod,nemo_streaming,whisper_onnx,ctc_onnx}.rs,cpal_mic.rs,enigo_clipboard.rs}, commands/mod.rs, lib.rs).
+
+# Plan de Trabajo por Fases
+Fase 1: skills Rust + `contract-creator`, `CONTRACT.md`, git, `.gitignore`, repo `Row0902/sonus`, push inicial.
+Fase 2: scaffolding Tauri v2 + Vite TS + Tailwind v4.3+, `capabilities/default.json` y `tauri.conf.json` (ventana principal accesible + HUD `focusable: false`); `domain/` e `infrastructure/platform/` (windows completo DXGI + UIA, linux/macos preparados).
+Fase 3: `hf_client.rs` (inspección dinámica de archivos/cuantizaciones de cualquier `repo_id`) y `model_selector.rs` (streaming + bajo impacto según `HardwareProfile`).
+Fase 4: captura `cpal` + `rubato`, tonos sutiles, adaptadores ASR en tiempo real (DirectML/CPU con límite seguro de hilos), idle-unload y `enigo_clipboard.rs`.
+Fase 5: UI semántica Tailwind v4.3 (gestor de modelos HF, selector de hardware, atajos, HUD con `aria-live`), `cargo clippy -- -D warnings`, `cargo test`, `npm run build` y push final.
+
+Nota del operador (no forma parte de L1): la auditoría de dependencias de L1 se registra en el Log como L2.
+
+L2 (auditoría de dependencias pedida por el usuario, 2026-12-09; fuentes: `crates.io/api/v1/crates/<name>` y
+`registry.npmjs.org/<pkg>/latest`, más `gh auth status`): el brief pedía versiones que no son las vigentes.
+Confirmado que existen y son actuales: `tauri 2.13.0`, `tauri-plugin-global-shortcut 2.4.1`, `enigo 0.6.1`,
+`thiserror 2.0.21`, `tailwindcss 4.3.5`, `@tailwindcss/vite 4.3.5`, `@tauri-apps/api 2.13.0`.
+Corregido (no existe la versión pedida, o choca con otra dependencia): `ort` rc.14 → `=2.0.0-rc.15`
+(`parakeet-rs 0.5.0` lo fija exacto; rc.15 sí expone `directml` y `download-binaries`); `parakeet-rs` 0.4.4 →
+`0.5.0`; `tokenizers` 0.21 → `0.23` (`parakeet-rs` exige `^0.23.2`); `tauri-build` 2.5 → 2.8.0;
+`tauri-plugin-store` 2.2 → 2.5.1; `tauri-plugin-notification` 2.2 → 2.8.1; `sysinfo` 0.33 → 0.40.5;
+`windows` 0.58 → 0.101.0; `reqwest` 0.12 → 0.13.5; `cpal` 0.15 → 0.18.2; `rubato` 0.16 → 5.1.0;
+`arboard` 3.4 → 3.7.0; frontend `vite` 8.4.2 y `typescript` 7.0.2. Repositorio: público, confirmado por el
+usuario. `gh` autenticado como `Row0902` con scope `repo`.
+Decisiones tomadas: (a) `ort` y `parakeet-rs` se declaran como dependencias opcionales detrás de la feature
+`asr-onnx`, apagada por defecto, porque `download-binaries` descarga ONNX Runtime en build y el execution
+provider DirectML no está probado hasta enlazarlo; se enciende en Fase 4 tras una compilación real.
+(b) No verificado y por tanto no afirmado: existencia del repo HF `nemotron-3.5-asr-streaming-0.6b-onnx`,
+superficie de streaming de `parakeet-rs` y enlace real de DirectML. Se prueba en Fase 4.

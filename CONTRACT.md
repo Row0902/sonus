@@ -1,0 +1,156 @@
+# CONTRACT — Sonus
+
+Sonus is a global, offline voice-dictation desktop application. This contract governs every path in this
+repository. A rule nothing executes is a wish with a citation, so every clause carries a level:
+
+- **Enforced** — a command in this repository fails when the clause is broken.
+- **Ratchet** — may only tighten; relaxing it needs a written decision in the Provenance block.
+- **Judgement** — a named human decides; no command can.
+- **Target** — a calibrated number, tracked, not yet checked by a command.
+
+## 1. Purpose and irreversible effects
+
+Sonus captures microphone audio locally, transcribes it on-device, and injects the transcript into the
+window that already has focus. Audio never leaves the machine: no network request may carry captured audio
+or transcript text. The only network use is fetching model metadata and weights from Hugging Face after an
+explicit user action.
+
+Two effects survive the process: files written under the application data directory, and the system
+clipboard. The injector must restore the clipboard contents it replaced on every path — success, error and
+cancellation — and model files are written only to a temporary path first and moved into place after the
+download completes and validates.
+
+## 2. Toolchain and pins
+
+Edition 2024, `rust-version = "1.85"` as the floor. Every pin below was confirmed on 2026-12-09 against
+`https://crates.io/api/v1/crates/<name>` and `https://registry.npmjs.org/<package>/latest`; a pin that was
+not confirmed does not enter a manifest.
+
+| Dependency | Pin | Registry state at verification |
+| :--- | :--- | :--- |
+| `tauri` / `tauri-build` | `2.13` / `2.8` | 2.13.0 / 2.8.0 |
+| `tauri-plugin-global-shortcut` | `2.4` | 2.4.1 (3.0.0-alpha.3 is prerelease) |
+| `tauri-plugin-store` | `2.5` | 2.5.1 |
+| `tauri-plugin-notification` | `2.8` | 2.8.1 |
+| `ort` | `=2.0.0-rc.15` | 2.0.0-rc.15; features `directml`, `download-binaries` exist |
+| `parakeet-rs` | `0.5` | 0.5.0; requires `ort =2.0.0-rc.15` and `tokenizers ^0.23.2` |
+| `tokenizers` | `0.23` | 0.23.2 |
+| `sysinfo` | `0.40` | 0.40.5 |
+| `windows` | `0.101` | 0.101.0 |
+| `reqwest` | `0.13` | 0.13.5 |
+| `futures-util` | `0.3` | 0.3.34 |
+| `cpal` | `0.18` | 0.18.2 |
+| `rubato` | `5.1` | 5.1.0 |
+| `enigo` / `arboard` | `0.6` / `3.7` | 0.6.1 / 3.7.0 |
+| `tokio` / `serde` / `thiserror` | `1` / `1` / `2` | 1.54.1 / 1.0.230 / 2.0.21 |
+| `tailwindcss` / `@tailwindcss/vite` | `4.3.5` / `4.3.5` | 4.3.5 / 4.3.5 |
+| `@tauri-apps/api` / `@tauri-apps/cli` | `2.13` / `2.13` | 2.13.0 / 2.13.0 |
+| `vite` / `typescript` | `8.4` / `7.0` | 8.4.2 / 7.0.2 |
+
+`ort` and `parakeet-rs` are declared as optional dependencies behind the `asr-onnx` cargo feature, off by
+default. Reason: `download-binaries` fetches ONNX Runtime during the build and the DirectML execution
+provider is unproven until it is actually linked, so the feature stays off until the inference phase proves
+it. `Cargo.lock` and `package-lock.json` are committed; the lockfile, not this table, is the resolving
+authority at build time.
+
+## 3. Architecture invariants
+
+1. `domain/` and `application/` never name an OS API, a platform crate (`windows`, `enigo`, `arboard`,
+   `cpal`) or `tauri`. **Enforced** by `scripts/contract-check.sh`.
+2. No `#[cfg(target_os = …)]` appears inside `domain/` or `application/`; platform selection exists only in
+   `infrastructure/platform/mod.rs`. **Enforced** by the same script.
+3. No `unwrap`, `expect` or `panic!` on a production path. **Enforced** by clippy restriction lints denied
+   crate-wide; `#[cfg(test)]` modules are exempt by that cfg.
+4. A port trait is added only when a second real implementation exists or is scheduled, and it lives in
+   `domain/ports.rs` with no default body that hides platform behaviour.
+
+## 4. Port contracts
+
+| Port | Responsibility | Invariant |
+| :--- | :--- | :--- |
+| `HardwareProbe` | Report CPU topology, RAM, and GPU class | Returned `HardwareProfile` is immutable evidence; no caller re-probes to justify a different decision |
+| `ModelHub` | List files for a `repo_id`, download with progress | Never writes outside the models directory; partial downloads never become visible as complete |
+| `AsrEngine` | Stream `AudioFrame`s and emit `TranscriptionEvent`s | Never blocks the audio callback thread; unloading releases ONNX sessions deterministically |
+| `AudioCapture` | Deliver 16 kHz mono `f32` frames | One active session; stop always releases the device |
+| `TextInjector` | Insert text into the focused window | Clipboard is restored on every exit path, including errors |
+| `PlatformNotifier` | Announce state to the OS accessibility layer | Notification failure never aborts dictation |
+
+## 5. IPC event schema
+
+Payloads are serialized with `#[serde(rename_all = "camelCase")]`. Event names use a `kebab` domain prefix:
+
+| Event | Payload | Consumer |
+| :--- | :--- | :--- |
+| `dictation://state` | `{ state, message }` where `state ∈ {idle, listening, transcribing, inserted, error}` | HUD live region |
+| `dictation://level` | `{ rms: 0.0..=1.0 }`, throttled | HUD meter only |
+| `models://download-progress` | `{ repoId, file, bytesDone, bytesTotal }` | Model manager, live region |
+| `models://catalogue` | `{ repoId, variants }` | Model manager |
+| `hardware://profile` | `{ cpuPhysical, cpuLogical, ramTotalMb, gpuClass, vramMb, backend }` | Settings view |
+| `asr://priority` | `{ repoId, score, reasons }` | Model manager ordering |
+
+`dictation://level` is never announced. Only `dictation://state` transitions and the completion or failure of
+a download reach a live region.
+
+## 6. Realtime ASR behaviour
+
+Variant ordering is a pure function of `(ModelManifest, HardwareProfile)`, so it is testable without
+hardware: streaming architectures outrank batch ones; a dedicated GPU with at least the VRAM floor prefers
+`fp16`; CPU or integrated graphics prefer `int8`/`q8`, and `int4` when free RAM falls under its floor. The
+winner is reported as `RealtimePriorityScore` with its reasons attached, never as a bare number.
+
+Inference thread budget is derived from physical cores, never from logical ones, so a screen reader keeps a
+core to itself. Silence is filtered by the light VAD before the encoder, and an idle engine unloads its
+sessions after the configured idle window.
+
+## 7. Accessibility acceptance criteria
+
+- Structure is semantic HTML5 (`<main>`, `<nav>`, `<section>`, `<button>`, `<dialog>`, `<progress>`,
+  `<fieldset>`, `<legend>`). No interactive element is a `div` or a `span`.
+- Dictation state strings are exactly `Sonus escuchando`, `Transcribiendo` and `Texto insertado`, announced
+  through `aria-live`. The HUD root carries `aria-live="polite"`; errors use `aria-live="assertive"`.
+- Focus is always visible: a `focus-visible:outline-2` ring with contrast at or above the AA ratio, logical
+  tab order, `Escape` closes the open dialog and cancels an active dictation, and no focus is trapped.
+- The HUD window declares `focusable: false` and never takes focus from the window being dictated into.
+- On Windows, state changes also raise a UI Automation notification event, and cue tones are optional.
+
+## 8. Limits
+
+| # | Limit | Value | Level | Checker |
+| :--- | :--- | :--- | :--- | :--- |
+| L1 | Layer violations in `domain/` and `application/` | 0 | Enforced | `scripts/contract-check.sh` |
+| L2 | Clippy warnings with `-D warnings` | 0 | Enforced | `cargo clippy --all-targets -- -D warnings` |
+| L3 | `unwrap`/`expect`/`panic!` outside tests | 0 | Enforced | clippy restriction lints |
+| L4 | Frontend production build errors | 0 | Enforced | `npm run build` |
+| L5 | HUD window `focusable` | `false` | Enforced | `scripts/contract-check.sh` |
+| L6 | Nesting depth per function | 2 | Judgement | review by the maintainer |
+| L7 | Audio frame format | 16 kHz, mono, `f32` | Enforced | unit test on the resampler |
+| L8 | Dedicated-GPU VRAM floor for `fp16` | 2048 MB | Enforced | unit test on `model_selector` |
+| L9 | Free-RAM floor for `int4` | 4096 MB | Enforced | unit test on `model_selector` |
+| L10 | Inference threads | 50–75 % of physical cores, min 1 | Enforced | unit test on the thread budget |
+| L11 | Default idle unload | 10 minutes | Enforced | unit test on the settings default |
+| L12 | Idle resident memory | < 25 MB | Target | measured manually, recorded in Provenance |
+| L13 | Idle CPU | 0 % | Target | measured manually, recorded in Provenance |
+| L14 | Tail latency after speech ends | < 200 ms | Target | measured manually, recorded in Provenance |
+| L15 | Committed changes per review slice | ≈ 400 authored lines | Ratchet | `git diff --stat` before a commit |
+
+## 9. Exemptions
+
+- `src-tauri/gen/` and `src-tauri/capabilities/` are generated or declarative artifacts: exempt from the
+  layering rules by path, checked only for the HUD flag in L5.
+- `#[cfg(test)]` modules are exempt from L3 by cfg, because a failing assertion is a test result.
+- `scripts/` is tooling, not product code: exempt from L2 and L3.
+
+## 10. Provenance
+
+- Mode: **create**. Evidence used: empty repository with no manifest, Git initialised with no commits,
+  `gh` authenticated as `Row0902`, Rust 1.100.1, Node 26.13.1.
+- Accepted deviations from the original brief, each with its reason: `ort` moves from `2.0.0-rc.14` to
+  `=2.0.0-rc.15` because `parakeet-rs 0.5.0` pins it exactly; `tokenizers` moves from `0.21` to `0.23`
+  because `parakeet-rs` requires `^0.23.2`; `parakeet-rs` moves from `0.4.4` to `0.5`; `tauri-build` from
+  `2.5` to `2.8`; `tauri-plugin-store` from `2.2` to `2.5`; `tauri-plugin-notification` from `2.2` to
+  `2.8`; `sysinfo` from `0.33` to `0.40`; `windows` from `0.58` to `0.101`; `reqwest` from `0.12` to
+  `0.13`; `cpal` from `0.15` to `0.18`; `rubato` from `0.16` to `5.1`; `arboard` from `3.4` to `3.7`.
+- Not verified yet, and therefore not claimed: the existence of the `nemotron-3.5-asr-streaming-0.6b-onnx`
+  Hugging Face repository, the `parakeet-rs` streaming API surface, and the DirectML execution provider
+  actually linking. Each is proven or refuted in the inference phase, and this block is updated with the
+  result.
