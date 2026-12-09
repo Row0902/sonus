@@ -454,3 +454,15 @@ empaqueta con la app.
 Pendiente declarado: el camino DirectML para estos grafos no está probado, así que la inferencia se declara
 en CPU; el VAD `silero_vad.onnx` se descarga pero aún no se usa; las hipótesis parciales en vivo siguen sin
 emisor.
+
+L22 (petición del usuario, verbatim): «Cuando dicto la transcripción no se hace completa y no me gusta que
+todo lo que digo se copie automáticamente al portapapeles».
+(a) Portapapeles: se elimina del camino de inyección. `ClipboardInjector` (pegar con Ctrl+V y restaurar) se
+sustituye por `TypingInjector`, que escribe el texto como eventos de teclado Unicode; la dependencia `arboard`
+sale del proyecto y la cláusula §1 de `CONTRACT.md` pasa a exigir que el portapapeles **nunca** se escriba,
+con verificación mecánica en `scripts/contract-check.sh` (comprobada: falla si un archivo menciona `arboard`
+o `set_text`, y pasa en el árbol limpio).
+(b) Transcripción incompleta: medida con el dispositivo real, no supuesta. Abrir el micrófono y recibir el
+primer frame tarda **564 ms** la primera vez y **97-106 ms** las siguientes; en régimen entrega 16 080
+muestras por segundo, así que no se pierde audio en el medio. El motor sí transcribe completo: un WAV de 33 s
+sale entero y correcto. La pérdida está al principio de cada dictado, mientras el dispositivo abre.

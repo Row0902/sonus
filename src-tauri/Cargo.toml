@@ -42,7 +42,6 @@ futures-util = "0.3"
 cpal = "0.18"
 rubato = "5.1"
 enigo = "0.6"
-arboard = "3.7"
 
 # ONNX inference stays behind `asr-onnx`: `download-binaries` fetches ONNX Runtime at
 # build time and the DirectML provider is unproven until it is linked (CONTRACT.md §2).

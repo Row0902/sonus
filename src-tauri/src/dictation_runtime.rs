@@ -20,7 +20,7 @@ use crate::domain::model::RepoId;
 use crate::domain::ports::{AsrEngine, PlatformNotifier};
 use crate::infrastructure::adapters::active_engine;
 use crate::infrastructure::cpal_mic::CpalMicrophone;
-use crate::infrastructure::enigo_clipboard::ClipboardInjector;
+use crate::infrastructure::enigo_typing::TypingInjector;
 
 /// How often a level frame may reach the interface, in milliseconds.
 pub const LEVEL_EMIT_INTERVAL_MS: u64 = 33;
@@ -206,7 +206,7 @@ fn run_dictation_thread(
     let mut session = DictationUseCase::new(
         Box::new(CpalMicrophone::new()),
         engine,
-        Arc::new(ClipboardInjector::new()),
+        Arc::new(TypingInjector::new()),
         notifier,
         observer,
     );

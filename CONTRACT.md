@@ -15,10 +15,10 @@ window that already has focus. Audio never leaves the machine: no network reques
 or transcript text. The only network use is fetching model metadata and weights from Hugging Face after an
 explicit user action.
 
-Two effects survive the process: files written under the application data directory, and the system
-clipboard. The injector must restore the clipboard contents it replaced on every path — success, error and
-cancellation — and model files are written only to a temporary path first and moved into place after the
-download completes and validates.
+One effect survives the process: files written under the application data directory. The system clipboard
+is never written — the transcript is typed into the focused window as key events, because a dictation that
+left the user's clipboard replaced is an effect nobody asked for. Model files are written only to a
+temporary path first and moved into place after the download completes and validates.
 
 ## 2. Toolchain and pins
 

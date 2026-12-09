@@ -75,6 +75,12 @@ if [ -d src ]; then
     fi
 fi
 
+# The clipboard belongs to the user: injection types the transcript, it never pastes. (CONTRACT.md §1)
+if grep -rnE 'arboard|set_text\(' src-tauri/src --include=*.rs >/tmp/sonus-clipboard.out 2>/dev/null; then
+    fail "the app must not write the system clipboard (CONTRACT.md §1)"
+    cat /tmp/sonus-clipboard.out >&2
+fi
+
 if [ "$failures" -ne 0 ]; then
     printf 'contract check failed with %d violation(s)\n' "$failures" >&2
     exit 1

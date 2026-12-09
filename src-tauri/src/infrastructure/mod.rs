@@ -5,7 +5,7 @@
 
 pub mod adapters;
 pub mod cpal_mic;
-pub mod enigo_clipboard;
+pub mod enigo_typing;
 pub mod hf_client;
 pub mod hud_window;
 
