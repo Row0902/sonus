@@ -195,7 +195,13 @@ pub trait AsrEngine: Send + Sync {
 /// contains a hyphen. The id is validated when parsed, so neither join can escape the root.
 #[must_use]
 pub fn model_directory_for(models_root: &Path, repo: &RepoId) -> PathBuf {
-    models_root.join(repo.owner()).join(repo.name())
+    let mut directory = models_root.join(repo.owner()).join(repo.name());
+    if let Some(subpath) = repo.subpath() {
+        for segment in subpath.split('/') {
+            directory.push(segment);
+        }
+    }
+    directory
 }
 
 /// Returns the models directory inside the application data directory.
@@ -217,6 +223,20 @@ mod tests {
         assert_eq!(
             directory,
             Path::new("models").join("owner-a").join("model-b")
+        );
+    }
+
+    #[test]
+    fn a_repository_directory_inside_a_repository_keeps_its_path() {
+        let repo = RepoId::parse("altunenes/parakeet-rs/cohere-transcribe-2.0").expect("valid id");
+        let directory = model_directory_for(Path::new("models"), &repo);
+
+        assert_eq!(
+            directory,
+            Path::new("models")
+                .join("altunenes")
+                .join("parakeet-rs")
+                .join("cohere-transcribe-2.0")
         );
     }
 

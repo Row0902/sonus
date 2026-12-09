@@ -93,8 +93,12 @@ pub fn is_repository_metadata(name: &str) -> bool {
 }
 
 /// Answers whether a file carries external tensor data.
+///
+/// Checkpoints spell it both ways: `.onnx.data` in the Parakeet exports and `_onnx_data` in some
+/// Cohere exports, and both are the tensors without which a 7 MB graph is useless.
 fn is_external_data(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".onnx.data")
+    let lowered = name.to_ascii_lowercase();
+    lowered.ends_with(".onnx.data") || lowered.ends_with(".onnx_data")
 }
 
 /// Returns the graph a `.onnx.data` file belongs to.
@@ -105,6 +109,7 @@ fn graph_of_external_data(name: &str) -> Option<&str> {
     if !is_external_data(name) {
         return None;
     }
+    // Both suffixes are the same length, so the graph keeps its `.onnx` extension.
     name.get(..name.len() - ".data".len())
 }
 
@@ -224,59 +229,80 @@ pub fn infer_quantization_from(files: &[ModelFile], repo: &RepoId) -> Quantizati
     found.first().copied().unwrap_or(QuantizationVariant::Fp32)
 }
 
-/// Reads a repository id back from its `models/<owner>/<name>` directory.
+/// Reads a repository id back from a directory under the models root.
+///
+/// Every segment after the root becomes part of the id, so `models/<owner>/<name>/<sub>` maps back to
+/// `owner/name/sub` and a directory cannot claim an identity the id would reject.
 #[must_use]
-pub fn repo_id_from_directory(path: &Path) -> Option<RepoId> {
-    let owner = path.parent()?.file_name()?.to_str()?;
-    let name = path.file_name()?.to_str()?;
-    RepoId::parse(&format!("{owner}/{name}")).ok()
+pub fn repo_id_from_directory(models_root: &Path, directory: &Path) -> Option<RepoId> {
+    let relative = directory.strip_prefix(models_root).ok()?;
+    let segments: Vec<&str> = relative
+        .components()
+        .map(|component| component.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()?;
+    RepoId::parse(&segments.join("/")).ok()
 }
 
-/// Lists the models present under a directory, one level of owner below it.
+/// Lists the models present under a directory.
 ///
-/// A directory without an owner level is skipped rather than guessed at.
+/// A directory is a model when it holds files; one that holds only directories is a parent on the
+/// way to one, which is how a repository publishes several models side by side.
 #[must_use]
 pub fn installed_models_under(models_root: &Path) -> Vec<InstalledModel> {
     let mut installed = Vec::new();
-    let Ok(owners) = std::fs::read_dir(models_root) else {
-        return installed;
-    };
-
-    for owner in owners.flatten() {
-        if !owner.path().is_dir() {
-            continue;
-        }
-        let Ok(repositories) = std::fs::read_dir(owner.path()) else {
-            continue;
-        };
-        for repository in repositories.flatten() {
-            let directory = repository.path();
-            if !directory.is_dir() {
-                continue;
-            }
-            let Some(repo) = repo_id_from_directory(&directory) else {
-                continue;
-            };
-            let (bytes, has_onnx) = summarise_directory(&directory);
-            installed.push(InstalledModel {
-                repo_id: repo.as_str().to_owned(),
-                size_mb: (bytes / (1024 * 1024)).max(if bytes > 0 { 1 } else { 0 }),
-                has_onnx,
-            });
-        }
-    }
-
+    collect_models(models_root, models_root, 0, &mut installed);
     installed.sort_by(|left, right| left.repo_id.cmp(&right.repo_id));
     installed
 }
 
-/// Adds up the files of a directory and reports whether any is an ONNX graph.
-fn summarise_directory(directory: &Path) -> (u64, bool) {
+/// Walks the models directory looking for directories that hold files.
+fn collect_models(
+    models_root: &Path,
+    directory: &Path,
+    depth: usize,
+    found: &mut Vec<InstalledModel>,
+) {
+    const MAX_DEPTH: usize = 4;
+    if depth > MAX_DEPTH {
+        return;
+    }
+
+    let (bytes, files, has_onnx) = summarise_directory(directory);
+    if files > 0 {
+        if let Some(repo) = repo_id_from_directory(models_root, directory) {
+            installed(found, repo, bytes, has_onnx);
+        }
+        return;
+    }
+
     let Ok(entries) = std::fs::read_dir(directory) else {
-        return (0, false);
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_models(models_root, &path, depth + 1, found);
+        }
+    }
+}
+
+/// Adds one model to the list.
+fn installed(found: &mut Vec<InstalledModel>, repo: RepoId, bytes: u64, has_onnx: bool) {
+    found.push(InstalledModel {
+        repo_id: repo.as_str().to_owned(),
+        size_mb: (bytes / (1024 * 1024)).max(u64::from(bytes > 0)),
+        has_onnx,
+    });
+}
+
+/// Counts the files of a directory, their bytes and whether any is an ONNX graph.
+fn summarise_directory(directory: &Path) -> (u64, u32, bool) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return (0, 0, false);
     };
 
     let mut bytes = 0_u64;
+    let mut files = 0_u32;
     let mut has_onnx = false;
     for entry in entries.flatten() {
         let Ok(metadata) = entry.metadata() else {
@@ -284,6 +310,7 @@ fn summarise_directory(directory: &Path) -> (u64, bool) {
         };
         if metadata.is_file() {
             bytes = bytes.saturating_add(metadata.len());
+            files += 1;
             has_onnx = has_onnx
                 || entry
                     .file_name()
@@ -291,7 +318,7 @@ fn summarise_directory(directory: &Path) -> (u64, bool) {
                     .is_some_and(|name| name.to_ascii_lowercase().ends_with(".onnx"));
         }
     }
-    (bytes, has_onnx)
+    (bytes, files, has_onnx)
 }
 
 /// Reports download progress as it happens.
@@ -436,7 +463,7 @@ pub fn activate_model(
     dictation: State<'_, DictationHandle>,
 ) -> Result<(), String> {
     let repo = parse_repository(&repo)?;
-    let expects = state.models_root().join(repo.owner()).join(repo.name());
+    let expects = crate::domain::ports::model_directory_for(state.models_root(), &repo);
     if !expects.is_dir() {
         return Err(format!("{repo} is not installed in {}", expects.display()));
     }
@@ -547,6 +574,20 @@ mod tests {
     }
 
     #[test]
+    fn tensors_named_with_an_underscore_travel_with_their_graph() {
+        let catalogue = [
+            file("alignment_head.onnx", 73_032),
+            file("alignment_head.onnx_data", 84_966_868),
+            file("tokenizer.json", 1_816_684),
+        ];
+
+        let needed = files_to_download(&catalogue, QuantizationVariant::Fp32);
+        let names: Vec<&str> = needed.iter().map(ModelFile::name).collect();
+
+        assert!(names.contains(&"alignment_head.onnx_data"));
+    }
+
+    #[test]
     fn the_repository_name_decides_the_variant_when_files_do_not_say() {
         let catalogue = [
             file("encoder.onnx", 2_677_548),
@@ -638,14 +679,29 @@ mod tests {
     fn a_directory_maps_back_to_its_repository_id() {
         let directory = Path::new("models").join("owner-a").join("model-b");
         assert_eq!(
-            repo_id_from_directory(&directory).map(|repo| repo.as_str().to_owned()),
+            repo_id_from_directory(Path::new("models"), &directory)
+                .map(|repo| repo.as_str().to_owned()),
             Some("owner-a/model-b".to_owned())
         );
     }
 
     #[test]
     fn a_lone_directory_is_not_guessed_into_an_identity() {
-        assert!(repo_id_from_directory(Path::new("models")).is_none());
+        assert!(repo_id_from_directory(Path::new("models"), Path::new("models")).is_none());
+    }
+
+    #[test]
+    fn a_nested_model_directory_keeps_its_full_id() {
+        let directory = Path::new("models")
+            .join("altunenes")
+            .join("parakeet-rs")
+            .join("cohere-transcribe-2.0");
+
+        assert_eq!(
+            repo_id_from_directory(Path::new("models"), &directory)
+                .map(|repo| repo.as_str().to_owned()),
+            Some("altunenes/parakeet-rs/cohere-transcribe-2.0".to_owned())
+        );
     }
 
     #[test]

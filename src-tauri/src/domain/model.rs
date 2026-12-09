@@ -10,26 +10,52 @@ use serde::{Deserialize, Serialize};
 pub struct RepoId(String);
 
 impl RepoId {
-    /// Parses a repository identifier.
+    /// Parses a repository identifier, optionally followed by a path inside it.
+    ///
+    /// `owner/name` addresses a repository; `owner/name/sub/dir` addresses one directory of it, which
+    /// is how a single repository publishes several models side by side.
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidRepoId`] when the text is empty, has a leading or trailing slash, has
-    /// more than two segments, or contains a whitespace character.
+    /// Returns [`InvalidRepoId`] when the text is empty, has fewer than two segments, has an empty,
+    /// `.` or `..` segment, or contains a whitespace character.
     pub fn parse(raw: &str) -> Result<Self, InvalidRepoId> {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
             return Err(InvalidRepoId::Malformed);
         }
-        let mut segments = trimmed.split('/');
-        let (Some(owner), Some(name), None) = (segments.next(), segments.next(), segments.next())
-        else {
-            return Err(InvalidRepoId::Malformed);
-        };
-        if owner.is_empty() || name.is_empty() {
+        let segments: Vec<&str> = trimmed.split('/').collect();
+        if segments.len() < 2
+            || segments
+                .iter()
+                .any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
+        {
             return Err(InvalidRepoId::Malformed);
         }
         Ok(Self(trimmed.to_owned()))
+    }
+
+    /// Returns the owner and repository segments that the Hub API addresses.
+    ///
+    /// The API knows repositories, not directories inside them, so this is what a catalogue request
+    /// uses while [`Self::as_str`] keeps the full path.
+    #[must_use]
+    pub fn repository(&self) -> &str {
+        let mut parts = self.0.splitn(3, '/');
+        let owner = parts.next().unwrap_or_default();
+        match parts.next() {
+            Some(name) => {
+                let end = owner.len() + 1 + name.len();
+                self.0.get(..end).unwrap_or(&self.0)
+            }
+            None => &self.0,
+        }
+    }
+
+    /// Returns the directory inside the repository, when the id addresses one.
+    #[must_use]
+    pub fn subpath(&self) -> Option<&str> {
+        self.0.splitn(3, '/').nth(2)
     }
 
     /// Returns the identifier.
@@ -46,12 +72,13 @@ impl RepoId {
             .map_or(self.0.as_str(), |(owner, _)| owner)
     }
 
-    /// Returns the repository segment, after the slash.
+    /// Returns the repository segment, the second one.
+    ///
+    /// Splitting on the first slash is not enough once an id can carry a subpath: the second segment
+    /// ends at the next slash, not at the end of the string.
     #[must_use]
     pub fn name(&self) -> &str {
-        self.0
-            .split_once('/')
-            .map_or(self.0.as_str(), |(_, name)| name)
+        self.0.split('/').nth(1).unwrap_or(self.0.as_str())
     }
 }
 
@@ -298,10 +325,29 @@ mod tests {
     fn repo_id_rejects_malformed_input() {
         assert!(RepoId::parse("").is_err());
         assert!(RepoId::parse("no-owner").is_err());
-        assert!(RepoId::parse("a/b/c").is_err());
         assert!(RepoId::parse("/name").is_err());
         assert!(RepoId::parse("owner/").is_err());
         assert!(RepoId::parse("own er/name").is_err());
+        assert!(RepoId::parse("owner/name/../../etc").is_err());
+        assert!(RepoId::parse("owner//name").is_err());
+    }
+
+    #[test]
+    fn a_repository_id_can_address_a_directory_inside_it() {
+        let repo = RepoId::parse("altunenes/parakeet-rs/cohere-transcribe-2.0").expect("valid id");
+
+        assert_eq!(repo.owner(), "altunenes");
+        assert_eq!(repo.name(), "parakeet-rs");
+        assert_eq!(repo.repository(), "altunenes/parakeet-rs");
+        assert_eq!(repo.subpath(), Some("cohere-transcribe-2.0"));
+        assert_eq!(repo.as_str(), "altunenes/parakeet-rs/cohere-transcribe-2.0");
+    }
+
+    #[test]
+    fn a_plain_repository_id_has_no_subpath() {
+        let repo = RepoId::parse("istupakov/parakeet").expect("valid id");
+        assert_eq!(repo.repository(), "istupakov/parakeet");
+        assert_eq!(repo.subpath(), None);
     }
 
     #[test]

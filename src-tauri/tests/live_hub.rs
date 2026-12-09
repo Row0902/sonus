@@ -44,3 +44,38 @@ async fn an_unknown_repository_reports_a_failure_instead_of_an_empty_list() {
 
     assert!(client.list_files(&repo).await.is_err());
 }
+
+#[tokio::test]
+#[ignore = "reaches the public Hugging Face API"]
+async fn a_directory_id_lists_only_the_model_it_names() {
+    let client = HuggingFaceClient::new().expect("the client builds without the network");
+    let repo =
+        RepoId::parse("altunenes/parakeet-rs/cohere-transcribe-2.0").expect("valid directory id");
+
+    let files = client
+        .list_files(&repo)
+        .await
+        .expect("the directory is public");
+
+    println!("{} files in {repo}", files.len());
+    for file in &files {
+        println!("  {:>14}  {}", file.size_bytes().get(), file.name());
+    }
+
+    assert!(!files.is_empty());
+    assert!(
+        files
+            .iter()
+            .all(|file| !file.name().starts_with("multitalker")),
+        "only this directory's files are listed"
+    );
+    assert!(
+        files
+            .iter()
+            .any(|file| file.name().to_ascii_lowercase().ends_with(".onnx")),
+        "the directory holds graphs"
+    );
+
+    // What the bundled engine makes of that layout is a separate, unit-tested question:
+    // `engine_layout_problem` answers it for any catalogue, online or not.
+}

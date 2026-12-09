@@ -406,3 +406,21 @@ Evidencia: 101 pruebas (apagada) y 106 (con `asr-onnx`), clippy sin lints en amb
 `svelte-check` 0/0, `npm run build` OK, `scripts/contract-check.sh` PASA.
 Pendiente de decisión del usuario: soportar subcarpetas (`altunenes/parakeet-rs/cohere-transcribe-2.0`),
 elegir un repo con `model*.onnx` + `tokenizer.json`, o cambiar al adaptador Whisper ONNX multi-grafo.
+
+L20 (ids con subcarpeta, decidido por el usuario): `RepoId` acepta `owner/name[/sub/dir…]` con validación de
+segmentos (`""`, `.` y `..` rechazados, mínimo dos). `repository()` devuelve lo que direcciona la API del Hub
+(`owner/name`) y `subpath()` la carpeta. El catálogo se filtra por esa carpeta y **se le quita el prefijo** para
+nombrar archivos en disco, mientras la URL de descarga lo **vuelve a componer**: el Hub sirve rutas dentro de un
+repositorio, no sub-repositorios. `model_directory_for` reproduce la ruta completa en disco, y el inventario
+recorre hasta cuatro niveles considerando modelo a todo directorio que contenga archivos, de modo que
+`models/altunenes/parakeet-rs/cohere-transcribe-2.0` se lee de vuelta con su id completo y `activate_model` usa
+el mismo mapeo (antes lo ignoraba y habría apuntado a la carpeta equivocada).
+Verificación en vivo: `altunenes/parakeet-rs/cohere-transcribe-2.0` lista exactamente sus 13 archivos con
+tamaños reales (7.6 MB de grafo `encoder_model_quantized.onnx` junto a 2.9 GB de `encoder_model_quantized.onnx.data`).
+Esa verificación también demostró que el modelo **sigue siendo multi-grafo**: no hay `model*.onnx`, así que el
+adaptador actual no lo carga; la prueba en vivo se ajustó para afirmar lo que debe garantizar el id de
+directorio (listar solo lo suyo) y deja la compatibilidad al `engine_layout_problem`, que es unitario.
+Hueco adicional encontrado por la misma sonda: algunos checkpoints nombran los tensores `*.onnx_data` y no
+`*.onnx.data`; `is_external_data` reconoce ambas formas y hay prueba.
+Evidencia: 109 pruebas (apagada) y 114 (con `asr-onnx`), clippy sin lints en ambas, `fmt` limpio,
+`npm run build` OK, `scripts/contract-check.sh` PASA.

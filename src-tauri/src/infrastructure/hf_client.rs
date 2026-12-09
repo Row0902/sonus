@@ -76,7 +76,7 @@ impl ModelHub for HuggingFaceClient {
             PortError::Hub(format!("cannot read the catalogue of {repo}: {error}"))
         })?;
 
-        files_from_catalogue(&body)
+        files_from_catalogue(&body, repo)
     }
 
     async fn download(
@@ -166,30 +166,52 @@ impl HuggingFaceClient {
 
 /// Builds the catalogue endpoint for a repository.
 fn files_endpoint_for(endpoint: &str, repo: &RepoId) -> String {
-    format!("{endpoint}/api/models/{repo}?blobs=true")
+    // The catalogue API addresses repositories; the subpath is filtered afterwards.
+    format!("{endpoint}/api/models/{}?blobs=true", repo.repository())
 }
 
 /// Builds the download URL for one file on the main branch.
 fn file_download_url_for(endpoint: &str, repo: &RepoId, file_name: &str) -> String {
-    format!("{endpoint}/{repo}/resolve/main/{file_name}")
+    // `file_name` is relative to the id, so the subpath the id carries belongs in the URL.
+    let path = match repo.subpath() {
+        Some(subpath) => format!("{subpath}/{file_name}"),
+        None => file_name.to_owned(),
+    };
+    format!("{endpoint}/{}/resolve/main/{path}", repo.repository())
 }
 
 /// Parses the Hub catalogue into domain file entries, dropping entries without a name.
-fn files_from_catalogue(body: &str) -> Result<Vec<ModelFile>, PortError> {
+fn files_from_catalogue(body: &str, repo: &RepoId) -> Result<Vec<ModelFile>, PortError> {
     let catalogue: HubRepository = serde_json::from_str(body)
         .map_err(|error| PortError::Hub(format!("the catalogue is not valid json: {error}")))?;
 
-    Ok(catalogue
+    let files = catalogue
         .siblings
         .into_iter()
         .filter(|sibling| !sibling.rfilename.is_empty())
-        .map(|sibling| {
-            ModelFile::new(
-                sibling.rfilename,
+        .filter_map(|sibling| {
+            // A directory id selects its own files and drops the prefix, so everything downstream
+            // works with names relative to the model rather than to the repository.
+            let name = match repo.subpath() {
+                Some(subpath) => sibling
+                    .rfilename
+                    .strip_prefix(&format!("{subpath}/"))?
+                    .to_owned(),
+                None => sibling.rfilename,
+            };
+            Some(ModelFile::new(
+                name,
                 ByteCount::new(sibling.size.unwrap_or_default()),
-            )
+            ))
         })
-        .collect())
+        .collect::<Vec<_>>();
+
+    if repo.subpath().is_some() && files.is_empty() {
+        return Err(PortError::Hub(format!(
+            "{repo} exists but holds no files in that directory"
+        )));
+    }
+    Ok(files)
 }
 
 /// Resolves a repository-relative name inside the destination, refusing to escape it.
@@ -295,7 +317,8 @@ mod tests {
           ]
         }"#;
 
-        let files = files_from_catalogue(body).expect("the fixture is a real response shape");
+        let files =
+            files_from_catalogue(body, &repo()).expect("the fixture is a real response shape");
 
         assert_eq!(files.len(), 3);
         assert_eq!(files[1].name(), "encoder-model.int8.onnx");
@@ -307,9 +330,49 @@ mod tests {
     #[test]
     fn a_catalogue_entry_without_a_size_is_kept_at_zero() {
         let body = r#"{"siblings": [{"rfilename": "config.json"}]}"#;
-        let files = files_from_catalogue(body).expect("a missing size is not an error");
+        let files = files_from_catalogue(body, &repo()).expect("a missing size is not an error");
         assert_eq!(files.len(), 1);
         assert!(files[0].size_bytes().is_zero());
+    }
+
+    #[test]
+    fn a_directory_id_selects_only_its_own_files_and_drops_the_prefix() {
+        let body = r#"{
+          "siblings": [
+            {"rfilename": "README.md", "size": 10},
+            {"rfilename": "cohere-transcribe-2.0/model_int8.onnx", "size": 652184014},
+            {"rfilename": "cohere-transcribe-2.0/tokenizer.json", "size": 642525},
+            {"rfilename": "multitalker-tdt-0.6b-v3/model_int8.onnx", "size": 700000000}
+          ]
+        }"#;
+        let directory =
+            RepoId::parse("altunenes/parakeet-rs/cohere-transcribe-2.0").expect("valid id");
+
+        let files = files_from_catalogue(body, &directory).expect("the fixture parses");
+
+        assert_eq!(
+            files.iter().map(ModelFile::name).collect::<Vec<_>>(),
+            ["model_int8.onnx", "tokenizer.json"]
+        );
+    }
+
+    #[test]
+    fn a_directory_id_downloads_from_its_path_inside_the_repository() {
+        let directory =
+            RepoId::parse("altunenes/parakeet-rs/cohere-transcribe-2.0").expect("valid id");
+
+        assert_eq!(
+            file_download_url_for(DEFAULT_ENDPOINT, &directory, "model_int8.onnx"),
+            "https://huggingface.co/altunenes/parakeet-rs/resolve/main/cohere-transcribe-2.0/model_int8.onnx"
+        );
+    }
+
+    #[test]
+    fn a_plain_id_downloads_from_the_repository_root() {
+        assert_eq!(
+            file_download_url_for(DEFAULT_ENDPOINT, &repo(), "vocab.txt"),
+            "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/vocab.txt"
+        );
     }
 
     #[test]
