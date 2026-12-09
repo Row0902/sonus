@@ -240,6 +240,14 @@ sessions after the configured idle window.
   `ort-sys`' prebuilt `/MD` objects; `load-dynamic` against the same objects, since the C API shim is
   still C++; and only the fourth, dynamic everywhere plus a cancelled static directive, linked. The
   decision is recorded above, and no attempt was abandoned silently.
+- The ONNX runtime is **linked statically**: `ort`'s `download-binaries` package for the DirectML
+  provider ships a 360 MB static library plus `DirectML.dll`, so the executable carries the runtime and
+  only `DirectML.dll` travels beside it (`copy-dylibs`). A gated test, `the_onnx_runtime_this_build_linked
+  _can_actually_load`, proves the artefact loads at run time, which a successful link alone cannot show.
+- A download fetches **one** weight variant, not the repository. The live catalogue of
+  `istupakov/parakeet-tdt-0.6b-v2-onnx` offers 652 MB of `int8` beside 2.4 GB of full precision, and the
+  first rule would have fetched all of it. `files_to_download` keeps support files, the chosen variant,
+  and ONNX graphs under one mebibyte, which is where preprocessors such as `nemo128.onnx` live.
 - `reqwest` runs on `native-tls` (SChannel on Windows), not on its default rustls. Reason, found by
   linking: rustls' default provider `aws-lc-sys` builds C against the dynamic CRT and cannot coexist with
   the static CRT Tauri requires, while `tokenizers` needs the static CRT for its C++ objects. The OS stack

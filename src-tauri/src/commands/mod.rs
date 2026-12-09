@@ -88,12 +88,44 @@ pub fn is_repository_metadata(name: &str) -> bool {
         || lowered == "license"
 }
 
-/// Keeps the files a download must fetch.
+/// ONNX files below this size are preprocessors, not weights.
+///
+/// A mel-filter or normalisation graph is a few hundred kilobytes; an encoder is tens of megabytes
+/// at the smallest. The threshold separates the two without hard-coding a repository's file names.
+const PREPROCESSOR_LIMIT_BYTES: u64 = 1024 * 1024;
+
+/// Answers whether a file carries external tensor data.
+fn is_external_data(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".onnx.data")
+}
+
+/// Keeps the files a download must fetch for one weight variant.
+///
+/// Support files always come along; ONNX weights follow the chosen variant. Two cases matter: a
+/// repository that ships only full precision has no labelled weights at all, so they are kept, and
+/// a repository that ships several variants must not be downloaded whole — the reference checkpoint
+/// offers 652 MB of `int8` next to 2.4 GB of full precision.
 #[must_use]
-pub fn downloadable_files(files: &[ModelFile]) -> Vec<ModelFile> {
+pub fn files_to_download(files: &[ModelFile], preferred: QuantizationVariant) -> Vec<ModelFile> {
+    let repository_offers_variants = files
+        .iter()
+        .any(|file| QuantizationVariant::from_label(file.name()).is_some());
+
     files
         .iter()
         .filter(|file| !is_repository_metadata(file.name()))
+        .filter(|file| {
+            let name = file.name();
+            if !name.to_ascii_lowercase().contains(".onnx") {
+                return true;
+            }
+            match QuantizationVariant::from_label(name) {
+                Some(variant) => variant == preferred,
+                None if is_external_data(name) => false,
+                None if file.size_bytes().get() < PREPROCESSOR_LIMIT_BYTES => true,
+                None => !repository_offers_variants,
+            }
+        })
         .cloned()
         .collect()
 }
@@ -230,7 +262,8 @@ pub async fn inspect_repository(
         .await
         .map_err(|error| error.to_string())?;
 
-    let needed = downloadable_files(&files);
+    let quantization = infer_quantization_from(&files);
+    let needed = files_to_download(&files, quantization);
     let download_bytes = needed
         .iter()
         .fold(ByteCount::ZERO, |total, file| total.plus(file.size_bytes()));
@@ -242,13 +275,13 @@ pub async fn inspect_repository(
         } else {
             "batch".to_owned()
         },
-        quantization: infer_quantization_from(&files).as_str().to_owned(),
+        quantization: quantization.as_str().to_owned(),
         files: files
             .iter()
             .map(|file| RepositoryFile {
                 name: file.name().to_owned(),
                 size_bytes: file.size_bytes().get(),
-                needed: !is_repository_metadata(file.name()),
+                needed: needed.iter().any(|kept| kept.name() == file.name()),
             })
             .collect(),
         download_bytes: download_bytes.get(),
@@ -273,7 +306,7 @@ pub async fn download_model(
         .list_files(&repo)
         .await
         .map_err(|error| error.to_string())?;
-    let needed = downloadable_files(&files);
+    let needed = files_to_download(&files, infer_quantization_from(&files));
     if needed.is_empty() {
         return Err("the repository offers no files to download".to_owned());
     }
@@ -361,12 +394,61 @@ mod tests {
             file("tokenizer.json", 20_000),
         ];
 
-        let needed = downloadable_files(&catalogue);
+        let needed = files_to_download(&catalogue, QuantizationVariant::Int8);
 
         assert_eq!(
             needed.iter().map(ModelFile::name).collect::<Vec<_>>(),
             ["encoder-model.int8.onnx", "vocab.txt", "tokenizer.json"]
         );
+    }
+
+    #[test]
+    fn only_the_chosen_variant_is_fetched_when_the_repository_ships_several() {
+        // Shape of istupakov/parakeet-tdt-0.6b-v2-onnx, measured on 2026-12-09.
+        let catalogue = [
+            file("decoder_joint-model.int8.onnx", 8_998_286),
+            file("decoder_joint-model.onnx", 35_792_059),
+            file("encoder-model.int8.onnx", 652_184_014),
+            file("encoder-model.onnx", 41_770_866),
+            file("encoder-model.onnx.data", 2_435_420_160),
+            file("nemo128.onnx", 139_764),
+            file("vocab.txt", 9_384),
+            file("config.json", 97),
+        ];
+
+        let int8 = files_to_download(&catalogue, QuantizationVariant::Int8);
+        let names: Vec<&str> = int8.iter().map(ModelFile::name).collect();
+
+        assert!(names.contains(&"encoder-model.int8.onnx"));
+        assert!(names.contains(&"decoder_joint-model.int8.onnx"));
+        assert!(
+            names.contains(&"nemo128.onnx"),
+            "the preprocessor is required"
+        );
+        assert!(names.contains(&"vocab.txt"));
+        assert!(!names.contains(&"encoder-model.onnx"));
+        assert!(!names.contains(&"encoder-model.onnx.data"));
+        assert!(
+            int8.iter()
+                .fold(0_u64, |sum, file| sum + file.size_bytes().get())
+                < 700_000_000,
+            "int8 must stay far below the full-precision payload"
+        );
+    }
+
+    #[test]
+    fn a_repository_that_only_ships_full_precision_keeps_its_weights() {
+        let catalogue = [
+            file("encoder-model.onnx", 41_770_866),
+            file("encoder-model.onnx.data", 2_435_420_160),
+            file("nemo128.onnx", 139_764),
+        ];
+
+        let needed = files_to_download(&catalogue, QuantizationVariant::Fp32);
+        let names: Vec<&str> = needed.iter().map(ModelFile::name).collect();
+
+        assert!(names.contains(&"encoder-model.onnx"));
+        assert!(names.contains(&"nemo128.onnx"));
     }
 
     #[test]

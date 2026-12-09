@@ -46,7 +46,9 @@ arboard = "3.7"
 
 # ONNX inference stays behind `asr-onnx`: `download-binaries` fetches ONNX Runtime at
 # build time and the DirectML provider is unproven until it is linked (CONTRACT.md §2).
-ort = { version = "=2.0.0-rc.15", features = ["directml", "download-binaries"], optional = true }
+# `copy-dylibs` places `onnxruntime.dll` next to the executable, because `download-binaries` only
+# fetches it at build time; without the copy the app starts but cannot create a session.
+ort = { version = "=2.0.0-rc.15", features = ["directml", "download-binaries", "copy-dylibs"], optional = true }
 parakeet-rs = { version = "0.5", default-features = false, features = ["ort", "directml"], optional = true }
 tokenizers = { version = "0.23", optional = true }
 

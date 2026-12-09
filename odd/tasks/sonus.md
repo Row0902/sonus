@@ -369,3 +369,19 @@ porque ya no hace falta fingir datos.
 Evidencia: 94 pruebas verdes (12 nuevas), `cargo clippy --all-targets -- -D warnings` sin lints,
 `cargo fmt --check` limpio, `svelte-check` 0 errores y 0 avisos, `npm run build` OK,
 `scripts/contract-check.sh` PASA.
+
+L18 (verificación en ejecución, no en teoría): la app se levantó con
+`npm run tauri dev --features asr-onnx` y quedó corriendo con `the dictation shortcut is armed` y el probe de
+hardware. Dos verificaciones en vivo: `tests/live_hub.rs` (ignorada por defecto) consultó el catálogo real de
+`istupakov/parakeet-tdt-0.6b-v2-onnx` y devolvió sus 10 archivos con tamaños; y una prueba con la feature
+activa llamó a `ort::init().build()` con éxito, demostrando que el runtime carga en ejecución — algo que un
+enlace correcto no prueba. Dato de empaquetado que esto resolvió: el paquete `download-binaries` de ort trae una
+biblioteca **estática** de 360 MB más `DirectML.dll`, así que no hay `onnxruntime.dll` que distribuir; el
+runtime vive dentro del ejecutable y `copy-dylibs` deja `DirectML.dll` junto a él.
+Defecto que encontró la sonda en vivo: mi regla de descarga bajaba el repositorio completo (3.1 GB) porque ese
+checkpoint publica `int8` y fp32 a la vez. Se sustituyó por `files_to_download`, que conserva archivos de
+soporte, la variante elegida y los grafos ONNX menores de 1 MiB (donde está el preprocesador `nemo128.onnx`);
+con la forma real del catálogo, int8 queda por debajo de 700 MB frente a 3.1 GB. Dos pruebas nuevas fijan la
+regla, incluida la del repositorio que solo publica precisión completa.
+Evidencia: 96 pruebas en la suite normal, 97 con `asr-onnx`, clippy sin lints en ambas, `fmt` limpio,
+`svelte-check` 0/0, `npm run build` OK, `scripts/contract-check.sh` PASA.

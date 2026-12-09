@@ -4,7 +4,7 @@
 //! `spawn_blocking` instead of occupying a runtime thread; that is what keeps the interface and a
 //! screen reader responsive while a model decodes.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use parakeet_rs::{ExecutionConfig, ExecutionProvider, Parakeet, TimestampMode, Transcriber as _};
 
@@ -189,6 +189,16 @@ mod tests {
         assert_eq!(engine.execution_config().intra_threads, 4);
         assert!(!engine.is_loaded());
         assert_eq!(engine.buffered_samples(), 0);
+    }
+
+    #[test]
+    fn the_onnx_runtime_this_build_linked_can_actually_load() {
+        // Proves the artefact the link step expected is present at run time, which a link alone
+        // cannot: `download-binaries` brings the import library, not the DLL.
+        ort::init()
+            .with_name("sonus-tests")
+            .build()
+            .expect("the onnx runtime must load beside the executable");
     }
 
     #[tokio::test]
