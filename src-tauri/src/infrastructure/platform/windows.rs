@@ -79,6 +79,12 @@ impl WindowsNotifier {
             raw_hwnd: hwnd.0 as isize,
         }
     }
+
+    /// Builds a notifier from a raw handle value, which is how a host framework hands one over.
+    #[must_use]
+    pub const fn from_raw(raw_hwnd: isize) -> Self {
+        Self { raw_hwnd }
+    }
 }
 
 impl PlatformNotifier for WindowsNotifier {

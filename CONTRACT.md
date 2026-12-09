@@ -65,6 +65,9 @@ authority at build time.
    crate-wide; `#[cfg(test)]` modules are exempt by that cfg.
 4. A port trait is added only when a second real implementation exists or is scheduled, and it lives in
    `domain/ports.rs` with no default body that hides platform behaviour.
+5. The dictation flow runs on a thread it owns (`dictation_runtime`), because a device stream cannot move
+   between threads; shared Tauri state holds only a command sender. Neither `domain` nor `application`
+   spawns a thread or names the framework, so the flow stays testable with fakes.
 
 ## 4. Naming: declarative, unit-carrying, linear
 

@@ -9,18 +9,23 @@
 )]
 
 pub mod application;
+pub mod dictation_runtime;
 pub mod domain;
 pub mod infrastructure;
 
-use tauri::{Emitter as _, Listener as _};
+use tauri::{Emitter as _, Listener as _, Manager as _};
+use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
 
 use std::sync::OnceLock;
 
+use crate::dictation_runtime::{DictationHandle, command_for_state, spawn};
 use crate::domain::dictation::DictationState;
 use crate::domain::hardware::HardwareProfile;
 use crate::domain::ports::HardwareProbe as _;
 use crate::infrastructure::hud_window::{HudPolicy, HudWindow};
-use crate::infrastructure::platform::ActiveHardwareProbe;
+use crate::infrastructure::platform::{
+    ActiveHardwareProbe, notifier_for_window, unavailable_notifier,
+};
 
 /// The profile the probe produced, kept so a window that loads late can still ask for it.
 static PROBED_HARDWARE: OnceLock<HardwareProfile> = OnceLock::new();
@@ -46,6 +51,39 @@ pub fn run() {
             let hud = HudWindow::new(app.handle().clone(), HudPolicy::hides_at_rest());
             hud.apply_state(DictationState::Idle);
             hud.follow_dictation_state();
+
+            // Dictation runs on its own thread; the shortcut and the interface only hold a handle.
+            let notifier = match app.get_webview_window("main") {
+                Some(window) => notifier_for_window(&window),
+                None => {
+                    tracing::warn!("the main window is missing; announcements are disabled");
+                    unavailable_notifier()
+                }
+            };
+            app.manage(spawn(app.handle().clone(), notifier));
+
+            if let Err(error) = app.global_shortcut().on_shortcut(
+                "Control+Shift+Space",
+                move |app, _shortcut, event| {
+                    let command = command_for_state(event.state);
+                    if let Some(dictation) = app.try_state::<DictationHandle>() {
+                        match command {
+                            crate::dictation_runtime::DictationCommand::Begin => dictation.begin(),
+                            crate::dictation_runtime::DictationCommand::Finish => {
+                                dictation.finish()
+                            }
+                            crate::dictation_runtime::DictationCommand::Cancel => {
+                                dictation.cancel()
+                            }
+                            crate::dictation_runtime::DictationCommand::Shutdown => {}
+                        }
+                    }
+                },
+            ) {
+                tracing::error!(%error, "the global shortcut was rejected");
+            } else {
+                tracing::info!("the dictation shortcut is armed");
+            }
 
             // A window that mounts after the probe finished asks for the cached result instead of
             // waiting for an event it was never listening to.

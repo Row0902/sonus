@@ -304,3 +304,22 @@ es `Send` y el estado de Tauri sí lo exige; (b) implementar los adaptadores ONN
 única incógnita grande (enlace de DirectML y API de streaming de `parakeet-rs`); (c) hipótesis parciales en vivo,
 que necesitan la bomba asíncrona de frames; (d) comandos IPC de modelos y persistencia de ajustes; (e) icono de
 bandeja.
+
+L15 (atajo global y modelo de hilos): `dictation_runtime.rs` es la raíz de composición. Reconciliación
+necesaria: `AudioCapture` no es `Send` (el stream de WASAPI pertenece al hilo y apartamento COM que lo abrió)
+mientras el estado de Tauri exige `Send + Sync`; se resolvió dando al flujo su propio hilo con un runtime Tokio
+de un solo hilo y exponiendo solo `DictationHandle` (un `Sender` de comandos). `command_for_state` mapea
+`Pressed → Begin` y `Released → Finish`, con test. `WindowObserver` emite `dictation://state` y
+`dictation://level`, este último limitado por `LevelThrottle` a 33 ms (test de primer frame, frame dentro del
+intervalo y frame posterior). `NoModelEngine` sustituye al motor real con honestidad: abre micrófono, publica
+nivel y al cerrar informa `no model is loaded` en lugar de inyectar texto inventado. El notificador UIA se
+construye con `notifier_for_window`, que resuelve el `HWND` en `platform/mod.rs` para que `lib.rs` no bifurque
+por SO, con reserva `unavailable_notifier()` si no hay ventana.
+Incidente de entorno: el primer lanzamiento falló con `Access is denied` al reemplazar `sonus.exe` porque una
+instancia anterior seguía viva y mi limpieza por línea de comandos no la alcanzó; se detuvo por nombre de
+proceso. También queda el aviso preexistente de colisión de nombre entre los targets `bin` y `lib` de cargo
+(`sonus.pdb`), que es ruido conocido de la plantilla de Tauri y no un error de este cambio.
+Evidencia observada en ejecución: `INFO sonus: the dictation shortcut is armed` y el probe de hardware, con la
+app viva. Evidencia de pruebas: 82 verdes, clippy sin lints, `cargo fmt --check` limpio,
+`scripts/contract-check.sh` PASA. No verificado por mí: la pulsación real del atajo (no inyecto entrada), de
+modo que el camino `Pressed → captura` está razonado desde los tests, no observado.
