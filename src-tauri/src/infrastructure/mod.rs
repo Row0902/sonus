@@ -5,4 +5,5 @@
 
 pub mod cpal_mic;
 pub mod hf_client;
+pub mod hud_window;
 pub mod platform;

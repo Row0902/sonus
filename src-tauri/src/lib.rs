@@ -12,12 +12,14 @@ pub mod application;
 pub mod domain;
 pub mod infrastructure;
 
-use tauri::{Emitter as _, Listener as _, Manager as _};
+use tauri::{Emitter as _, Listener as _};
 
 use std::sync::OnceLock;
 
+use crate::domain::dictation::DictationState;
 use crate::domain::hardware::HardwareProfile;
 use crate::domain::ports::HardwareProbe as _;
+use crate::infrastructure::hud_window::{HudPolicy, HudWindow};
 use crate::infrastructure::platform::ActiveHardwareProbe;
 
 /// The profile the probe produced, kept so a window that loads late can still ask for it.
@@ -40,9 +42,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            if let Some(hud) = app.get_webview_window("hud") {
-                hud.hide()?;
-            }
+            // The HUD starts hidden and follows every later state change.
+            let hud = HudWindow::new(app.handle().clone(), HudPolicy::hides_at_rest());
+            hud.apply_state(DictationState::Idle);
+            hud.follow_dictation_state();
 
             // A window that mounts after the probe finished asks for the cached result instead of
             // waiting for an event it was never listening to.

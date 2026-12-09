@@ -103,6 +103,7 @@ Payloads are serialized with `#[serde(rename_all = "camelCase")]`. Event names u
 | :--- | :--- | :--- |
 | `dictation://state` | `{ state, message }` where `state ∈ {idle, listening, transcribing, inserted, error}` | HUD live region |
 | `dictation://level` | `{ rms: 0.0..=1.0 }`, throttled | HUD meter only |
+| `dictation://transcript` | `{ text, isFinal }` | HUD partial line |
 | `models://download-progress` | `{ repoId, file, bytesDone, bytesTotal }` | Model manager, live region |
 | `models://catalogue` | `{ repoId, variants }` | Model manager |
 | `hardware://profile` | `{ cpuPhysical, cpuLogical, ramTotalMb, gpuClass, vramMb, backend }` | Settings view |
@@ -136,7 +137,12 @@ sessions after the configured idle window.
 - Each section is its own view behind a hash route, and only the active view is rendered. Changing view moves
   focus to that view's heading and announces it once through a single polite region, so a reader never has to
   traverse screens it is not on.
-- The HUD window declares `focusable: false` and never takes focus from the window being dictated into.
+- The HUD window declares `visible: false`, `focusable: false`, `decorations: false`, `transparent: true`,
+  `alwaysOnTop: true` and `skipTaskbar: true`; it never takes focus from the window being dictated into, and it
+  ignores cursor events so a click never lands on it by accident.
+- The HUD is shown only for a live state. At rest it stays hidden unless the "keep visible at rest" preference
+  is on, and when it is shown it sits centered horizontally at the top of the active monitor's work area, never
+  outside it.
 - Sample catalogue data may appear only behind `import.meta.env.DEV` and only with a visible `Vista previa`
   badge; a production build shows the real inventory or an empty state, never invented models, latencies,
   device brands or memory figures. **Judgement**.
@@ -166,6 +172,8 @@ sessions after the configured idle window.
 | L18 | Interactive `div`/`span`, or Svelte 4 event syntax, in a component | 0 | Enforced | `scripts/contract-check.sh` |
 | L19 | Svelte warnings | 0 | Enforced | `npm run check` (`svelte-check --fail-on-warnings`) |
 | L20 | Formatting drift | 0 diffs | Enforced | `cargo fmt --check` |
+| L21 | HUD hidden at rest | always, unless the preference keeps it | Enforced | `hud_window` policy tests |
+| L22 | HUD inside the work area, top centered | always | Enforced | `hud_window` placement tests |
 
 ## 10. Exemptions
 

@@ -266,3 +266,20 @@ explicación de ajustes; quedan rótulos cortos ("Catálogo: pendiente de IPC", 
 (`sidebar-scroll`) y cabecera/marca y barra inferior ancladas con `flex: none`, más `body { overflow: hidden }`.
 Evidencia: `svelte-check` 0 errores y 0 avisos, `npm run build` OK, `scripts/contract-check.sh` PASA, app en
 ejecución sin errores de Vite.
+
+L13 (ventana HUD): los seis flags de `tauri.conf.json` ya estaban (`visible:false`, `focusable:false`,
+`decorations:false`, `transparent:true`, `alwaysOnTop:true`, `skipTaskbar:true`) y se verificaron leyendo el
+JSON, no a ojo. Lo que faltaba era la lógica de presentación: se añadió `infrastructure/hud_window.rs` con dos
+funciones puras y probadas — `top_centered_in(WorkArea, WindowSize)` (centrado horizontal, margen superior de
+24 px, sin salirse del área de trabajo si la ventana es más ancha, y margen limitado a media altura) y
+`HudPolicy::is_visible_for(DictationState)` (oculto en `idle` salvo preferencia "mantener visible en reposo";
+visible en escucha, transcripción, insertado y error) — más el adaptador `HudWindow`, que oculta o coloca en el
+`work_area()` del monitor activo (con reserva al primario) y aplica `set_ignore_cursor_events(true)` antes de
+mostrar. `lib.rs` aplica estado `idle` al arrancar y se suscribe a `dictation://state` con `listen_any`, de modo
+que cada transición futura del controlador moverá el HUD sin cableado extra. Frontend: `FloatingHudPill` muestra
+solo estado, barra de nivel y transcripción parcial; la barra se renderiza únicamente mientras escucha (sin
+residuos en reposo) y la transcripción usa elipsis en una línea. `hud.html` marca el documento con
+`hud-document` para que WebView2 no pinte blanco detrás de la transparencia. Nuevo evento
+`dictation://transcript` documentado en `CONTRACT.md` §6 (todavía sin emisor: lo producirá el motor ASR).
+Evidencia: 68 pruebas verdes (6 nuevas de HUD), `cargo check --all-targets` OK, `npm run build` OK,
+`svelte-check` 0 errores y 0 avisos, `scripts/contract-check.sh` PASA.

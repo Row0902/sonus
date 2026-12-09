@@ -12,6 +12,11 @@ export interface DictationLevelPayload {
   rms: number;
 }
 
+export interface TranscriptPayload {
+  text: string;
+  isFinal: boolean;
+}
+
 export interface DownloadProgressPayload {
   repoId: string;
   file: string;

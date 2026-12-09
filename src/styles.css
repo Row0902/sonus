@@ -574,39 +574,71 @@
     border-radius: 999px;
   }
 
-  .hud-body {
+  /* The HUD document must be transparent down to its root, or WebView2 paints white behind it. */
+  html.hud-document,
+  html.hud-document body {
     background: transparent;
+  }
+
+  .hud-body {
+    margin: 0;
     overflow: hidden;
+    background: transparent;
   }
 
   .hud-root {
     display: grid;
-    gap: 0.4rem;
-    padding: 0.7rem 0.95rem;
+    gap: 0.3rem;
+    margin: 0.35rem;
+    padding: 0.55rem 0.8rem 0.6rem;
     border: 1px solid #24503f;
-    border-radius: 0.75rem;
-    background: rgb(8 20 17 / 0.94);
+    border-radius: 0.7rem;
+    background: rgb(8 20 17 / 0.95);
     color: var(--color-sonus-ink);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+
+  .hud-line {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
   }
 
   .hud-state {
     margin: 0;
-    font-size: 0.9rem;
+    font-size: 0.85rem;
     font-weight: 600;
+    white-space: nowrap;
   }
 
-  .hud-meter {
-    height: 0.25rem;
+  /* Rendered only while listening, so nothing residual is left at rest. */
+  .hud-level {
+    flex: 1 1 auto;
+    height: 0.22rem;
     border-radius: 999px;
     background: #16241f;
     overflow: hidden;
   }
 
-  .hud-meter-fill {
+  .hud-level-fill {
     display: block;
     width: 0%;
     height: 100%;
     background: var(--color-sonus-accent);
     transition: width 80ms linear;
+  }
+
+  .hud-transcript {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.25;
+    color: var(--color-sonus-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hud-transcript--final {
+    color: var(--color-sonus-ink);
   }
 }

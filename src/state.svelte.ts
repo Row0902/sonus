@@ -8,6 +8,7 @@ import type {
   DownloadProgressPayload,
   HardwareProfilePayload,
   ModelEntry,
+  TranscriptPayload,
 } from "./ipc";
 
 export interface DownloadEntry {
@@ -23,6 +24,12 @@ export const dictation = $state<{ state: DictationState; message: string }>({
 });
 
 export const level = $state<{ rms: number }>({ rms: 0 });
+
+/** Partial hypothesis shown by the HUD; cleared whenever a session starts or ends. */
+export const transcript = $state<{ text: string; isFinal: boolean }>({
+  text: "",
+  isFinal: false,
+});
 
 export const hardware = $state<{ profile: HardwareProfilePayload | null }>({
   profile: null,
@@ -62,6 +69,12 @@ export async function beginStateStream(): Promise<() => void> {
     listen<{ state: DictationState; message: string }>("dictation://state", (event) => {
       dictation.state = event.payload.state;
       dictation.message = event.payload.message;
+      transcript.text = "";
+      transcript.isFinal = false;
+    }),
+    listen<TranscriptPayload>("dictation://transcript", (event) => {
+      transcript.text = event.payload.text;
+      transcript.isFinal = event.payload.isFinal;
     }),
     listen<DictationLevelPayload>("dictation://level", (event) => {
       level.rms = event.payload.rms;
