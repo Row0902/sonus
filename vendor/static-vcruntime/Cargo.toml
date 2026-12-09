@@ -1,0 +1,10 @@
+[package]
+name = "static_vcruntime"
+version = "3.0.0"
+edition = "2021"
+description = "No-op replacement for static_vcruntime: keeps the dynamic C runtime"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"

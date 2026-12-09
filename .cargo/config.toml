@@ -1,0 +1,16 @@
+# The Windows target keeps the default dynamic C runtime.
+#
+# `tauri-build` normally injects the static C runtime through `static_vcruntime`; that crate is
+# replaced by the stub in `vendor/static-vcruntime` because `ort-sys` ships prebuilt objects built
+# against the dynamic runtime. See `CONTRACT.md` §2 and the stub's README.
+#
+# No rustflags are pinned here on purpose: the default IS the decision, and an empty override would
+# only hide it.
+
+# `esaxx-rs` (pulled by `tokenizers`) calls `.static_crt(true)` in its build script, so it compiles
+# its C++ with `/MT` no matter what the target says. `ort-sys` ships prebuilt objects built with
+# `/MD`. Both flags reach the compiler, and the last one wins, so `/MD` is set here to match the
+# objects we cannot rebuild.
+[env]
+CFLAGS = "-MD"
+CXXFLAGS = "-MD"

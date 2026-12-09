@@ -28,7 +28,16 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sysinfo = "0.40"
-reqwest = { version = "0.13", features = ["json", "stream"] }
+# Windows desktop app: the OS TLS stack (SChannel) instead of rustls, whose default provider
+# (`aws-lc-sys`) builds C with the dynamic CRT and cannot coexist with Tauri's static CRT.
+reqwest = { version = "0.13", default-features = false, features = [
+    "json",
+    "stream",
+    "native-tls",
+    "http2",
+    "charset",
+    "system-proxy",
+] }
 futures-util = "0.3"
 cpal = "0.18"
 rubato = "5.1"
@@ -70,4 +79,11 @@ unused_must_use = "deny"
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 await_holding_lock = "deny"
+undocumented_unsafe_blocks = "deny"
 await_holding_refcell_ref = "deny"
+
+# `tauri-build` pulls `static_vcruntime`, which forces the static C runtime into the link. The
+# prebuilt objects that `ort-sys` downloads are built against the dynamic runtime, so the patch
+# below replaces that crate with a no-op. Its README states the full reasoning.
+[patch.crates-io]
+static_vcruntime = { path = "../vendor/static-vcruntime" }

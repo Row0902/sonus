@@ -1,7 +1,18 @@
-//! Speech engines. The ONNX adapters land here behind the `asr-onnx` feature; until then the
-//! application runs with [`NoModelEngine`], which refuses to pretend it transcribed anything.
+//! Speech engines.
+//!
+//! The ONNX adapter lands here behind the `asr-onnx` feature; without the feature the application
+//! runs with [`NoModelEngine`], which refuses to pretend it transcribed anything.
+
+#[cfg(feature = "asr-onnx")]
+pub mod parakeet_onnx;
+
+#[cfg(feature = "asr-onnx")]
+pub use parakeet_onnx::ParakeetEngine;
+
+use std::path::PathBuf;
 
 use crate::domain::audio::{AudioFrame, TranscriptionEvent};
+use crate::domain::hardware::HardwareProfile;
 use crate::domain::model::ModelManifest;
 use crate::domain::ports::{AsrEngine, PortError};
 
@@ -37,5 +48,25 @@ impl AsrEngine for NoModelEngine {
 
     fn is_loaded(&self) -> bool {
         false
+    }
+}
+
+/// Builds the engine this build carries.
+///
+/// The feature decides which implementation exists, so no other module branches on it.
+#[must_use]
+pub fn active_engine(
+    models_root: PathBuf,
+    hardware: Option<&HardwareProfile>,
+) -> Box<dyn AsrEngine> {
+    #[cfg(feature = "asr-onnx")]
+    {
+        Box::new(ParakeetEngine::new(models_root, hardware))
+    }
+
+    #[cfg(not(feature = "asr-onnx"))]
+    {
+        let _ = (models_root, hardware);
+        Box::new(NoModelEngine)
     }
 }

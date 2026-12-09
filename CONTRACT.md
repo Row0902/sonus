@@ -37,7 +37,7 @@ not confirmed does not enter a manifest.
 | `tokenizers` | `0.23` | 0.23.2 |
 | `sysinfo` | `0.40` | 0.40.5 |
 | `windows` | `0.101` | 0.101.0 |
-| `reqwest` | `0.13` | 0.13.5 |
+| `reqwest` | `0.13` with `native-tls` | 0.13.5; `default-tls` maps to rustls there |
 | `futures-util` | `0.3` | 0.3.34 |
 | `cpal` | `0.18` | 0.18.2 |
 | `rubato` | `5.1` | 5.1.0 |
@@ -54,6 +54,21 @@ default. Reason: `download-binaries` fetches ONNX Runtime during the build and t
 provider is unproven until it is actually linked, so the feature stays off until the inference phase proves
 it. `Cargo.lock` and `package-lock.json` are committed; the lockfile, not this table, is the resolving
 authority at build time.
+
+The Windows binary is built against the **dynamic** C runtime, and three mechanisms make that hold:
+
+1. `vendor/static-vcruntime` replaces the `static_vcruntime` crate through `[patch.crates-io]`.
+   `tauri-build` pulls that crate only to emit `/DEFAULTLIB:libcmt.lib`, which would force static CRT.
+2. `.cargo/config.toml` sets `CFLAGS` and `CXXFLAGS` to `/MD`, because `esaxx-rs` (reached through
+   `tokenizers`) calls `.static_crt(true)` in its own build script and would otherwise compile its C++
+   with `/MT` regardless of the target.
+3. No CRT `rustflags` are pinned: the toolchain default is already dynamic, and an empty override would
+   only hide the decision.
+
+The reason is not preference. `ort-sys`, fetched by `ort`'s `download-binaries`, ships prebuilt C++ objects
+compiled with `/MD`, and they are not ours to rebuild. `esaxx-rs` insists on `/MT`. A binary cannot mix
+both, so the objects that cannot be rebuilt win. Consequence, stated rather than hidden: a release bundle
+needs the Visual C++ runtime on the target machine, which the Tauri Windows installer supplies.
 
 ## 3. Architecture invariants
 
@@ -208,6 +223,15 @@ sessions after the configured idle window.
 - Toolchain floor raised to Rust 1.100 at the maintainer's request on 2026-12-09; the installed toolchain is
   1.100.1, so `rust-version` states 1.100 rather than the older 1.85 floor, and edition 2024 is fully
   supported there.
+- Linking `asr-onnx` on 2026-12-09 took four attempts, each failing with its own linker error and each
+  narrowing the cause: Tauri's `/MT` against `tokenizers`' `/MD` (`LNK2038`); `+crt-static` against
+  `ort-sys`' prebuilt `/MD` objects; `load-dynamic` against the same objects, since the C API shim is
+  still C++; and only the fourth, dynamic everywhere plus a cancelled static directive, linked. The
+  decision is recorded above, and no attempt was abandoned silently.
+- `reqwest` runs on `native-tls` (SChannel on Windows), not on its default rustls. Reason, found by
+  linking: rustls' default provider `aws-lc-sys` builds C against the dynamic CRT and cannot coexist with
+  the static CRT Tauri requires, while `tokenizers` needs the static CRT for its C++ objects. The OS stack
+  also matches what a desktop user expects: the system certificate store and the system proxy.
 - Audio adapter verified against the installed crates on 2026-12-09, not against memory: `cpal 0.18` takes
   `build_input_stream(config, data, error, timeout)`, delivers `config.sample_rate` as a plain `u32`, calls
   the error callback with `cpal::Error`, and its `Stream` is not `Send`, so the `AudioCapture` port dropped

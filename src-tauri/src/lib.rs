@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use crate::dictation_runtime::{DictationHandle, command_for_state, spawn};
 use crate::domain::dictation::DictationState;
 use crate::domain::hardware::HardwareProfile;
-use crate::domain::ports::HardwareProbe as _;
+use crate::domain::ports::{HardwareProbe as _, models_directory};
 use crate::infrastructure::hud_window::{HudPolicy, HudWindow};
 use crate::infrastructure::platform::{
     ActiveHardwareProbe, notifier_for_window, unavailable_notifier,
@@ -52,6 +52,19 @@ pub fn run() {
             hud.apply_state(DictationState::Idle);
             hud.follow_dictation_state();
 
+            // Probed once, synchronously: the dictation thread needs the profile before it starts,
+            // and `CONTRACT.md` §5 forbids probing twice to justify a later decision.
+            match tauri::async_runtime::block_on(ActiveHardwareProbe::new().probe()) {
+                Ok(profile) => {
+                    tracing::info!(?profile, "hardware probe completed");
+                    let _ = PROBED_HARDWARE.set(profile.clone());
+                    if let Err(error) = app.handle().emit("hardware://profile", &profile) {
+                        tracing::warn!(%error, "no window received the hardware profile");
+                    }
+                }
+                Err(error) => tracing::error!(%error, "hardware probe failed"),
+            }
+
             // Dictation runs on its own thread; the shortcut and the interface only hold a handle.
             let notifier = match app.get_webview_window("main") {
                 Some(window) => notifier_for_window(&window),
@@ -60,7 +73,20 @@ pub fn run() {
                     unavailable_notifier()
                 }
             };
-            app.manage(spawn(app.handle().clone(), notifier));
+            let models_root = app
+                .path()
+                .app_data_dir()
+                .map(|directory| models_directory(&directory))
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "no application data directory; models stay unloaded");
+                    std::path::PathBuf::from("models")
+                });
+            app.manage(spawn(
+                app.handle().clone(),
+                notifier,
+                models_root,
+                PROBED_HARDWARE.get().cloned(),
+            ));
 
             if let Err(error) = app.global_shortcut().on_shortcut(
                 "Control+Shift+Space",
@@ -93,20 +119,6 @@ pub fn run() {
                     && let Err(error) = handle.emit("hardware://profile", profile)
                 {
                     tracing::warn!(%error, "no window received the cached hardware profile");
-                }
-            });
-
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                match ActiveHardwareProbe::new().probe().await {
-                    Ok(profile) => {
-                        tracing::info!(?profile, "hardware probe completed");
-                        let _ = PROBED_HARDWARE.set(profile.clone());
-                        if let Err(error) = handle.emit("hardware://profile", &profile) {
-                            tracing::warn!(%error, "no window received the hardware profile");
-                        }
-                    }
-                    Err(error) => tracing::error!(%error, "hardware probe failed"),
                 }
             });
 

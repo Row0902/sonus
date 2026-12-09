@@ -15,8 +15,9 @@ use tokio::sync::Mutex;
 
 use crate::application::dictation_usecase::{DictationObserver, DictationUseCase};
 use crate::domain::dictation::DictationState;
+use crate::domain::hardware::HardwareProfile;
 use crate::domain::ports::{AsrEngine, PlatformNotifier};
-use crate::infrastructure::adapters::NoModelEngine;
+use crate::infrastructure::adapters::active_engine;
 use crate::infrastructure::cpal_mic::CpalMicrophone;
 use crate::infrastructure::enigo_clipboard::ClipboardInjector;
 
@@ -107,6 +108,12 @@ pub struct DictationHandle {
     sender: std::sync::mpsc::Sender<DictationCommand>,
 }
 
+// Compile-time guard: Tauri state requires `Send + Sync`, so a change that breaks it must fail here
+// rather than in the caller.
+const fn assert_send_sync<T: Send + Sync>() {}
+const _: () = assert_send_sync::<DictationHandle>();
+const _: () = assert_send_sync::<DictationCommand>();
+
 impl DictationHandle {
     /// Asks the dictation thread to open the microphone.
     pub fn begin(&self) {
@@ -137,13 +144,21 @@ impl DictationHandle {
 }
 
 /// Starts the dictation thread and returns the handle that drives it.
+///
+/// The models directory and the machine profile are captured here, so the thread never re-probes
+/// the hardware (`CONTRACT.md` §5).
 #[must_use]
-pub fn spawn(app: AppHandle, notifier: Arc<dyn PlatformNotifier>) -> DictationHandle {
+pub fn spawn(
+    app: AppHandle,
+    notifier: Arc<dyn PlatformNotifier>,
+    models_root: std::path::PathBuf,
+    hardware: Option<HardwareProfile>,
+) -> DictationHandle {
     let (sender, receiver) = std::sync::mpsc::channel();
 
     std::thread::Builder::new()
         .name("sonus-dictation".to_owned())
-        .spawn(move || run_dictation_thread(app, notifier, &receiver))
+        .spawn(move || run_dictation_thread(app, notifier, models_root, hardware, &receiver))
         .map_or_else(
             |error| {
                 tracing::error!(%error, "the dictation thread could not start");
@@ -158,6 +173,8 @@ pub fn spawn(app: AppHandle, notifier: Arc<dyn PlatformNotifier>) -> DictationHa
 fn run_dictation_thread(
     app: AppHandle,
     notifier: Arc<dyn PlatformNotifier>,
+    models_root: std::path::PathBuf,
+    hardware: Option<HardwareProfile>,
     receiver: &std::sync::mpsc::Receiver<DictationCommand>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -171,7 +188,8 @@ fn run_dictation_thread(
         }
     };
 
-    let engine: Arc<Mutex<Box<dyn AsrEngine>>> = Arc::new(Mutex::new(Box::new(NoModelEngine)));
+    let engine: Arc<Mutex<Box<dyn AsrEngine>>> =
+        Arc::new(Mutex::new(active_engine(models_root, hardware.as_ref())));
     let observer = Arc::new(WindowObserver {
         app,
         throttle: LevelThrottle::default(),

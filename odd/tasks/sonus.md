@@ -323,3 +323,30 @@ Evidencia observada en ejecución: `INFO sonus: the dictation shortcut is armed`
 app viva. Evidencia de pruebas: 82 verdes, clippy sin lints, `cargo fmt --check` limpio,
 `scripts/contract-check.sh` PASA. No verificado por mí: la pulsación real del atajo (no inyecto entrada), de
 modo que el camino `Pressed → captura` está razonado desde los tests, no observado.
+
+L16 (Fase 4, adaptador ONNX y el enlace): `infrastructure/adapters/parakeet_onnx.rs` implementa `AsrEngine`
+sobre `parakeet-rs 0.5` con `ort 2.0.0-rc.15` (`directml`, `download-binaries`), tras la feature `asr-onnx`
+apagada por defecto; `active_engine` es el único punto que decide qué implementación existe. La
+transcripción es síncrona y cara en CPU, así que va por `spawn_blocking` (regla `async-spawn-blocking`), y el
+presupuesto de hilos sale del `HardwareProfile` vía `ModelConfig::with_intra_threads`, que es el límite L10
+aplicado de verdad. Correcciones de API que solo aparecieron compilando: `ExecutionConfig` es `ModelConfig`,
+es `non_exhaustive` y solo se llena con builders; `Parakeet::from_pretrained` recibe `(path, Option<Config>)`;
+`ExecutionProvider` expone `Cuda`/`CoreML` solo con sus features, así que un build Windows mapea a `Cpu` en
+vez de nombrar una variante inexistente; `finish` del puerto devuelve el evento, no un `Option`.
+El probe de hardware pasó a ejecutarse **una vez, síncrono y antes** de arrancar el hilo de dictado: antes
+corría en una tarea async después de crear el motor y `PROBED_HARDWARE` llegaba vacío (la misma carrera que ya
+se había corregido en el HUD).
+Enlace: cinco intentos con error distinto cada uno. (1) defecto de Tauri → `LNK2038` por `/MT` de
+`static_vcruntime` contra `/MD` de `tokenizers`; (2) `+crt-static` → `LNK2038` de `ort-sys` precompilado
+contra `esaxx` ya estático; (3) `load-dynamic` → idéntico, porque el shim de la C API sigue siendo C++;
+(4) anular `/DEFAULTLIB:libcmt` a mano → `LNK2001` en `__chkstk` y luego en `_DllMainCRTStartup`,
+`_Init_thread_*`; (5) la que funciona: stub `vendor/static-vcruntime` con `[patch.crates-io]` más
+`CFLAGS`/`CXXFLAGS=-MD` en `.cargo/config.toml`, y `reqwest` con `native-tls` para eliminar `aws-lc-sys`.
+Causa raíz: `esaxx-rs` llama `.static_crt(true)` en su build script y compila siempre `/MT`, mientras `ort-sys`
+publica objetos `/MD` que no se pueden reconstruir.
+Evidencia final: `cargo test` 82 verdes (feature apagada), `cargo test --features asr-onnx` 88 verdes
+(6 nuevas del adaptador), `cargo clippy --all-targets` sin lints en ambas configuraciones, `cargo fmt --check`
+limpio, `npm run build` OK, `scripts/contract-check.sh` PASA.
+Pendiente para activar transcripción real: (a) decidir si `asr-onnx` pasa a default y cómo se distribuye
+`onnxruntime.dll` en el bundle; (b) descargar un modelo real (`istupakov/parakeet-tdt-0.6b-v2-onnx`) y cargarlo
+desde `models/`; (c) comandos IPC de modelos para que el gestor deje de estar deshabilitado.
