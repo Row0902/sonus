@@ -6,8 +6,12 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod domain;
+pub mod infrastructure;
 
-use tauri::Manager as _;
+use tauri::{Emitter as _, Manager as _};
+
+use crate::domain::ports::HardwareProbe as _;
+use crate::infrastructure::platform::ActiveHardwareProbe;
 
 /// Runs the Sonus desktop application.
 ///
@@ -29,6 +33,20 @@ pub fn run() {
             if let Some(hud) = app.get_webview_window("hud") {
                 hud.hide()?;
             }
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                match ActiveHardwareProbe::new().probe().await {
+                    Ok(profile) => {
+                        tracing::info!(?profile, "hardware probe completed");
+                        if let Err(error) = handle.emit("hardware://profile", &profile) {
+                            tracing::warn!(%error, "no window received the hardware profile");
+                        }
+                    }
+                    Err(error) => tracing::error!(%error, "hardware probe failed"),
+                }
+            });
+
             Ok(())
         })
         .run(tauri::generate_context!());

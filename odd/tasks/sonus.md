@@ -51,6 +51,14 @@ S9. Entrega: 5 fases secuenciales; ninguna avanza sin `cargo check`, `cargo clip
 S10. Disciplina Rust: sin `unwrap()` / `expect()` en rutas de producción, errores con `thiserror` y `?`,
    newtypes para valores semánticos, type-state donde aplique, máximo 2 niveles de anidamiento, SRP.
 
+S11. Nomenclatura declarativa (corrección del usuario, `CONTRACT.md` §4): cada función se nombra por la
+   pregunta de dominio que responde (`restore_previous_clipboard_on_exit`,
+   `select_lowest_latency_quantization_for`, `has_dedicated_gpu_above_vram_floor`), nunca por pasos
+   mecánicos (`process_data`, `handle_event`, `do_inference`); toda unidad o concepto de una firma pública
+   viaja en un newtype (`SampleRateHz`, `RamMb`, `VramMb`, `RepoId`, `PhysicalCoreBudget`), nunca como
+   primitivo suelto; y los casos de uso se leen de arriba abajo como prosa, con predicados y
+   transformaciones en funciones privadas autoexplicativas.
+
 ## Tasks
 
 - T1 · Fase 1 · S1, S9 · inline · `chore:` + `docs:` — `CONTRACT.md`, git, repo remoto, push inicial
@@ -59,6 +67,8 @@ S10. Disciplina Rust: sin `unwrap()` / `expect()` en rutas de producción, error
 - T4 · Fase 3 · S6, S8 · writer — `hf_client.rs` + `model_selector.rs` con tests (`feat:`)
 - T5 · Fase 4 · S7, S10 · writer — audio `cpal`+`rubato`, adaptadores ASR, idle-unload, inyección (`feat:`)
 - T6 · Fase 5 · S4, S5, S9 · inline + verificación — UI accesible, HUD, clippy/test/build, push (`feat:`)
+
+Regla transversal aplicada a toda tarea: S11 (`CONTRACT.md` §4) rige nombres, newtypes y flujo en prosa.
 
 ## Log
 
@@ -135,3 +145,17 @@ Interpretación aplicada: se aceptan los cuatro newtypes del ejemplo salvo `Mega
 `VramMb` porque un único `Megabytes` permitiría pasar VRAM donde se espera RAM, que es exactamente la
 ambigüedad que la regla prohíbe. La regla pasa a `CONTRACT.md` §4 con límites L16 y L17, y el código ya
 escrito en `domain/` se renombra para cumplirla antes de continuar.
+
+L5 (Fase 2 cerrada): evidencia observada. Dominio con 31 pruebas verdes, incluida
+`probing_this_machine_reports_a_usable_profile`, que ejecuta el probe real de DXGI y `sysinfo` en este
+equipo. `cargo clippy --all-targets -- -D warnings` sin avisos de lint; `scripts/contract-check.sh` PASA
+(L1 capas, L5 HUD no enfocable, L16 nombres declarativos); `npm run build` OK. Adaptadores: `windows.rs`
+completo (`sysinfo` 0.40 con `System::new_all()` y `physical_core_count()` que devuelven `Result`, DXGI con
+`CreateDXGIFactory1::<IDXGIFactory1>()`, `EnumAdapters1`, `GetDesc1` y `DXGI_ADAPTER_FLAG_SOFTWARE.0` como
+`i32`), `linux.rs` y `macos.rs` estructurales y `#[cfg]`-gateados, `mod.rs` como único punto de selección de
+plataforma más alias `ActiveHardwareProbe` para que ningún otro archivo bifurque por SO. `lib.rs` emite
+`hardware://profile` al completarse el probe.
+Nota de operación: el runtime rechazó dos veces la admisión del subagente escritor ("Writer session Git
+authority changed before admission") porque el repositorio nació dentro de esta misma sesión; la unidad se
+ejecutó en línea como único camino permitido. Persisten 5 avisos de dependencias declaradas y aún no usadas
+(`arboard`, `cpal`, `enigo`, `reqwest`, `rubato`), que consumen las fases 3 y 4.
