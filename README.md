@@ -3,7 +3,8 @@
 Global, fully offline voice dictation for Windows 11 — push-to-talk and toggle — built to be driven
 entirely from the keyboard and from a screen reader.
 
-Sonus is inspired by FUTO Voice Input. Audio never leaves the machine: recognition runs on-device through
+Sonus is inspired by FUTO Voice Input. The interface is written in Svelte 5 with runes and Tailwind CSS 4,
+under a Tauri v2 shell. Audio never leaves the machine: recognition runs on-device through
 ONNX Runtime, and the only network access is fetching model weights from Hugging Face after you ask for it.
 
 ## Status
@@ -21,7 +22,7 @@ invariants, the port contracts, the IPC schema and the limits that a command enf
 
 ## Requirements
 
-- Rust 1.85 or newer, edition 2024
+- Rust 1.100 or newer, edition 2024
 - Node.js 22 or newer
 - Windows 11 with WebView2 (Linux and macOS adapters exist as structure only)
 
@@ -30,12 +31,16 @@ invariants, the port contracts, the IPC schema and the limits that a command enf
 ```bash
 npm install
 npm run tauri dev      # run the desktop application
-npm run build          # type-check and build the frontend
+npm run build          # build the frontend (Svelte 5 + Vite)
+npm run check          # svelte-check: types and component warnings
 npm run contract       # enforce the layering and HUD rules
 cd src-tauri
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+The frontend is Svelte 5 (runes, keyed `{#each}` blocks) compiled by Vite; shared reactive state lives in
+`src/state.svelte.ts` so updates touch only the nodes that changed and never disturb keyboard focus.
 
 ## Architecture
 

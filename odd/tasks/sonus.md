@@ -159,3 +159,40 @@ Nota de operación: el runtime rechazó dos veces la admisión del subagente esc
 authority changed before admission") porque el repositorio nació dentro de esta misma sesión; la unidad se
 ejecutó en línea como único camino permitido. Persisten 5 avisos de dependencias declaradas y aún no usadas
 (`arboard`, `cpal`, `enigo`, `reqwest`, `rubato`), que consumen las fases 3 y 4.
+
+L6 (directiva del usuario, resumen fiel con cadenas normativas verbatim): migrar el frontend de Vanilla TS a
+**Svelte 5+ (Runes)** con `svelte` + `@sveltejs/vite-plugin-svelte`, manteniendo Vite como bundler SPA
+estático para Tauri v2 y **Tailwind CSS v4.3.5**; dividir la UI en `HardwareStatusBanner.svelte`,
+`HuggingFaceModelExplorer.svelte`, `InstalledModelsList.svelte`, `ShortcutAndAudioSettings.svelte`,
+`FloatingHudPill.svelte`, conservando HTML5 semántico y `aria-live` (`polite` normal, `assertive` errores),
+y usando `$state`, `$derived`, `$effect` con `{#each items as item (item.id)}` de claves estables para no
+destruir el foco ni interrumpir NVDA/Narrator. Regla obligatoria: consultar la última versión estable real
+(`crates.io/api/v1/crates/<crate>` `max_stable_version`, `npm view <paquete> version`) y la documentación
+oficial de la versión exacta instalada (`docs.rs`, `~/.cargo/registry/src/`, docs de Svelte 5, Tauri v2 y
+Tailwind v4) antes de escribir código de API no trivial; ajustar la implementación a la documentación real.
+Actualizar `CONTRACT.md` (tabla de pines, Provenance) en cada dependencia nueva y hacer que
+`scripts/contract-check.sh` verifique los invariantes del nuevo frontend. Guardar en memoria persistente las
+cláusulas y patrones transversales (nomenclatura declarativa L16/L17, verificación contra registros
+oficiales, aislamiento `#[cfg(target_os)]`, `scripts/contract-check.sh`) para actualizar la skill global
+`contract-creator`. Verificar con `npm run build`, `cargo clippy --all-targets -- -D warnings` y
+`scripts/contract-check.sh`, y commit atómico
+`refactor(ui): migrate frontend to Svelte 5 runes and enforce latest verified deps`.
+
+L7 (directiva Svelte 5 + verificación de versiones, ejecutada): se migró el frontend a Svelte 5 con runas
+(`$state`, `$derived`, `$derived.by`), estado compartido en `src/state.svelte.ts` y `{#each ... (clave)}` con
+claves estables, en cinco componentes: `HardwareStatusBanner.svelte`, `HuggingFaceModelExplorer.svelte`,
+`InstalledModelsList.svelte`, `ShortcutAndAudioSettings.svelte`, `FloatingHudPill.svelte`. Versiones
+consultadas antes de fijarlas: `svelte 5.60.2`, `@sveltejs/vite-plugin-svelte 7.3.3` (peers verificados:
+vite ^8, svelte ^5.46.4), `svelte-check 4.7.9`. **Conflicto real detectado**: `svelte-check 4.7.9` declara
+`peerDependencies.typescript ^5.0.0 || ^6.0.0`, así que TypeScript 7.0.2 solo entraba con resolución forzada;
+se fijó `typescript ^6.0.3` (última de su línea) conservando el checker en su última versión, y se documentó
+como la excepción permitida por la directiva. Se elevó `rust-version` a `1.100` a petición del usuario
+(toolchain instalado 1.100.1). `npm run build` OK (125 módulos, bundle Svelte 45 kB) y
+`svelte-check --fail-on-warnings` con 0 errores y 0 avisos. Se añadió L18/L19 a `CONTRACT.md` y al checker:
+prohibición de `div`/`span` interactivos y de la sintaxis de eventos de Svelte 4 (`on:click`), más el gate de
+avisos de Svelte.
+**Incidente de entorno**: `cargo test` falló con `rustc-LLVM ERROR: IO failure on output stream: no space on
+device`; el volumen D: estaba al 100% (700 KB libres) y `src-tauri/target` ocupaba 7.2 G. Se ejecutó
+`cargo clean` (solo artefactos propios del proyecto) y se repitieron los gates con `CARGO_PROFILE_DEV_DEBUG=0`
+y `CARGO_INCREMENTAL=0` para reducir el peso; no se borró nada ajeno al proyecto. Persisten 4 avisos de
+dependencias de la fase 4 sin usar (`arboard`, `cpal`, `enigo`, `rubato`).

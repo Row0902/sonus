@@ -22,7 +22,7 @@ download completes and validates.
 
 ## 2. Toolchain and pins
 
-Edition 2024, `rust-version = "1.85"` as the floor. Every pin below was confirmed on 2026-12-09 against
+Edition 2024, `rust-version = "1.100"` as the floor: the maintainer pinned the toolchain at Rust 1.100 or newer, and the installed one is 1.100.1. Every pin below was confirmed on 2026-12-09 against
 `https://crates.io/api/v1/crates/<name>` and `https://registry.npmjs.org/<package>/latest`; a pin that was
 not confirmed does not enter a manifest.
 
@@ -44,8 +44,10 @@ not confirmed does not enter a manifest.
 | `enigo` / `arboard` | `0.6` / `3.7` | 0.6.1 / 3.7.0 |
 | `tokio` / `serde` / `thiserror` | `1` / `1` / `2` | 1.54.1 / 1.0.230 / 2.0.21 |
 | `tailwindcss` / `@tailwindcss/vite` | `4.3.5` / `4.3.5` | 4.3.5 / 4.3.5 |
+| `svelte` / `@sveltejs/vite-plugin-svelte` | `5.60` / `7.3` | 5.60.2 / 7.3.3 (peer: vite `^8`, svelte `^5.46.4`) |
+| `svelte-check` | `4.7` | 4.7.9 |
 | `@tauri-apps/api` / `@tauri-apps/cli` | `2.13` / `2.13` | 2.13.0 / 2.13.0 |
-| `vite` / `typescript` | `8.4` / `7.0` | 8.4.2 / 7.0.2 |
+| `vite` / `typescript` | `8.4` / `6.0` | 8.4.2 / 6.0.3 (7.0.2 exists but `svelte-check` rejects it) |
 
 `ort` and `parakeet-rs` are declared as optional dependencies behind the `asr-onnx` cargo feature, off by
 default. Reason: `download-binaries` fetches ONNX Runtime during the build and the DirectML execution
@@ -124,6 +126,9 @@ sessions after the configured idle window.
 
 - Structure is semantic HTML5 (`<main>`, `<nav>`, `<section>`, `<button>`, `<dialog>`, `<progress>`,
   `<fieldset>`, `<legend>`). No interactive element is a `div` or a `span`.
+- Components are Svelte 5 single-file components mounted with `mount()`; shared state lives in runes
+  (`state.svelte.ts`), and every list is a keyed `{#each … (key)}` block so an update replaces only the
+  nodes that changed and never disturbs keyboard focus or the reader's cursor.
 - Dictation state strings are exactly `Sonus escuchando`, `Transcribiendo` and `Texto insertado`, announced
   through `aria-live`. The HUD root carries `aria-live="polite"`; errors use `aria-live="assertive"`.
 - Focus is always visible: a `focus-visible:outline-2` ring with contrast at or above the AA ratio, logical
@@ -152,6 +157,8 @@ sessions after the configured idle window.
 | L15 | Committed changes per review slice | ≈ 400 authored lines | Ratchet | `git diff --stat` before a commit |
 | L16 | Mechanical verb prefixes or vague identifiers in a core function name | 0 | Enforced | `scripts/contract-check.sh` |
 | L17 | Loose numbers or strings for a unit in a core public signature | 0 | Judgement | review by the maintainer |
+| L18 | Interactive `div`/`span`, or Svelte 4 event syntax, in a component | 0 | Enforced | `scripts/contract-check.sh` |
+| L19 | Svelte warnings | 0 | Enforced | `npm run check` (`svelte-check --fail-on-warnings`) |
 
 ## 10. Exemptions
 
@@ -174,3 +181,21 @@ sessions after the configured idle window.
   Hugging Face repository, the `parakeet-rs` streaming API surface, and the DirectML execution provider
   actually linking. Each is proven or refuted in the inference phase, and this block is updated with the
   result.
+- Resolved on 2026-12-09 by probing the Hub API: `nvidia/nemotron-3.5-asr-streaming-0.6b-onnx` answers
+  `401` and does not exist as a public repository, while `nvidia/nemotron-3.5-asr-streaming-0.6b` answers
+  `200`. The real ONNX checkpoint used as the reference manifest is
+  `istupakov/parakeet-tdt-0.6b-v2-onnx`, whose catalogue returns ten files through
+  `GET /api/models/{repo}?blobs=true` with `siblings[].rfilename` and `siblings[].size`. The
+  `parakeet-rs` streaming API and the DirectML provider remain unverified.
+- Toolchain floor raised to Rust 1.100 at the maintainer's request on 2026-12-09; the installed toolchain is
+  1.100.1, so `rust-version` states 1.100 rather than the older 1.85 floor, and edition 2024 is fully
+  supported there.
+- `typescript` stays on 6.0.3 and not 7.0.2: `svelte-check 4.7.9`, the latest published version, declares
+  the peer range `typescript ^5.0.0 || ^6.0.0`, so 7 would install only under a forced resolution. The
+  checker is kept at its latest release and the compiler is held one major behind it, which is the
+  documented exception to "latest stable everywhere".
+- Frontend migrated from vanilla TypeScript to Svelte 5 (runes) on 2026-12-09 at the maintainer's
+  request, with `tailwindcss 4.3.5` unchanged. `npm run build` now measures the Svelte-compiled bundle and
+  `npm run check` measures component warnings (L19); `tsc --noEmit` was dropped from the gate because it
+  cannot type-check single-file components without a second resolver, and `svelte-check` covers both
+  `.ts` and `.svelte` sources.
