@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Contract checker for Sonus. Fails the build when a clause of CONTRACT.md is broken.
+# Checked clauses: L1 (layer isolation), L5 (HUD is not focusable).
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$root" || exit 2
+
+failures=0
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    failures=$((failures + 1))
+}
+
+core_dirs=()
+for d in src-tauri/src/domain src-tauri/src/application; do
+    [ -d "$d" ] && core_dirs+=("$d")
+done
+
+if [ ${#core_dirs[@]} -gt 0 ]; then
+    # L1: no OS API, no platform crate and no tauri inside the core layers.
+    if grep -rnE '^[[:space:]]*(pub[[:space:]]+)?use[[:space:]]+(windows|enigo|arboard|cpal|tauri)(::|;)' "${core_dirs[@]}" >/tmp/sonus-layer.out 2>/dev/null; then
+        fail "L1: platform crate imported in a core layer"
+        cat /tmp/sonus-layer.out >&2
+    fi
+    if grep -rnE '(windows|enigo|arboard|cpal|tauri)::' "${core_dirs[@]}" >/tmp/sonus-layer2.out 2>/dev/null; then
+        fail "L1: platform path used in a core layer"
+        cat /tmp/sonus-layer2.out >&2
+    fi
+
+    # L1: platform selection belongs to infrastructure/platform/mod.rs only.
+    if grep -rn 'cfg(target_os' "${core_dirs[@]}" >/tmp/sonus-cfg.out 2>/dev/null; then
+        fail "L1: cfg(target_os) inside a core layer"
+        cat /tmp/sonus-cfg.out >&2
+    fi
+fi
+
+# L5: the HUD window must never take focus.
+conf="src-tauri/tauri.conf.json"
+if [ -f "$conf" ]; then
+    if ! node -e '
+const fs = require("fs");
+const conf = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const wins = (conf.app && conf.app.windows) || [];
+const hud = wins.find((w) => w && w.label === "hud");
+if (!hud) { console.error("no hud window declared"); process.exit(1); }
+if (hud.focusable !== false) { console.error("hud window focusable must be false"); process.exit(1); }
+process.exit(0);
+' "$conf"; then
+        fail "L5: HUD window is missing or focusable"
+    fi
+fi
+
+if [ "$failures" -ne 0 ]; then
+    printf 'contract check failed with %d violation(s)\n' "$failures" >&2
+    exit 1
+fi
+printf 'contract check passed\n'

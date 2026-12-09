@@ -1,0 +1,33 @@
+# Rust / Tauri
+target/
+**/target/
+*.rs.bk
+*.pdb
+src-tauri/gen/schemas/
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+.npm/
+.vite/
+*.local
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Models and downloaded weights are never committed
+models/
+*.onnx
+*.onnx_data
+*.gguf
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
