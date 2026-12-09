@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Core capability for the Sonus settings window and its focus-less HUD.",
+  "windows": ["main", "hud"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-hide",
+    "core:window:allow-show",
+    "core:window:allow-start-dragging",
+    "global-shortcut:default",
+    "notification:default",
+    "store:default"
+  ]
+}

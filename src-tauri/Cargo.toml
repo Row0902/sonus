@@ -1,0 +1,69 @@
+[package]
+name = "sonus"
+version = "0.1.0"
+description = "Global, offline voice dictation for Windows"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Row0902/sonus"
+publish = false
+
+[lib]
+name = "sonus"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2.4"
+tauri-plugin-notification = "2.8"
+tauri-plugin-store = "2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+async-trait = "0.1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sysinfo = "0.40"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+futures-util = "0.3"
+cpal = "0.18"
+rubato = "5.1"
+enigo = "0.6"
+arboard = "3.7"
+
+# ONNX inference stays behind `asr-onnx`: `download-binaries` fetches ONNX Runtime at
+# build time and the DirectML provider is unproven until it is linked (CONTRACT.md §2).
+ort = { version = "=2.0.0-rc.15", features = ["directml", "download-binaries"], optional = true }
+parakeet-rs = { version = "0.5", default-features = false, features = ["ort", "directml"], optional = true }
+tokenizers = { version = "0.23", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_Com",
+    "Win32_UI_Accessibility",
+] }
+
+[features]
+default = []
+asr-onnx = ["dep:ort", "dep:parakeet-rs", "dep:tokenizers"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
