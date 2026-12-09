@@ -7,6 +7,7 @@ import type {
   DictationState,
   DownloadProgressPayload,
   HardwareProfilePayload,
+  ModelLoadedPayload,
   InstalledModel,
   RepositoryInspection,
   TranscriptPayload,
@@ -96,12 +97,14 @@ export async function downloadRepository(repo: string): Promise<void> {
   }
 }
 
-/** Asks the dictation thread to load an installed model. */
+/** Asks the dictation thread to load an installed model.
+ *
+ * It only asks: the thread answers through `models://loaded`, because the interface cannot know
+ * whether a session really came up. Setting the state here would be a guess shown as a fact. */
 export async function activateModel(repo: string): Promise<void> {
   inspection.error = "";
   try {
     await invoke("activate_model", { repo });
-    loaded.repoId = repo;
   } catch (error) {
     inspection.error = String(error);
   }
@@ -128,6 +131,15 @@ export async function beginStateStream(): Promise<() => void> {
     }),
     listen<DownloadProgressPayload>("models://download-progress", (event) => {
       upsertDownload(event.payload);
+    }),
+    listen<ModelLoadedPayload>("models://loaded", (event) => {
+      if (event.payload.ok) {
+        loaded.repoId = event.payload.repoId;
+        inspection.error = "";
+      } else {
+        loaded.repoId = null;
+        inspection.error = event.payload.error ?? "el modelo no se pudo cargar";
+      }
     }),
   ]);
 

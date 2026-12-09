@@ -54,14 +54,18 @@
         {inspection.value.architecture} · {inspection.value.quantization} · {megabytes} MB · {inspection
           .value.files.length} archivos
       </p>
-      <button
-        class="btn"
-        type="button"
-        disabled={inspection.busy}
-        onclick={() => downloadRepository(inspection.value!.repoId)}
-      >
-        Descargar
-      </button>
+      {#if inspection.value.supported}
+        <button
+          class="btn"
+          type="button"
+          disabled={inspection.busy}
+          onclick={() => downloadRepository(inspection.value!.repoId)}
+        >
+          Descargar
+        </button>
+      {:else}
+        <p class="hint-strip" role="alert">No compatible: {inspection.value.problem}</p>
+      {/if}
     </div>
   {/if}
 

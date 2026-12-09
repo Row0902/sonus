@@ -39,6 +39,10 @@ pub struct RepositoryInspection {
     pub files: Vec<RepositoryFile>,
     /// Total size of the files a download would fetch.
     pub download_bytes: u64,
+    /// Whether the bundled engine can load this repository.
+    pub supported: bool,
+    /// Why it cannot, when it cannot.
+    pub problem: Option<String>,
 }
 
 /// A model that is present on disk.
@@ -88,46 +92,110 @@ pub fn is_repository_metadata(name: &str) -> bool {
         || lowered == "license"
 }
 
-/// ONNX files below this size are preprocessors, not weights.
-///
-/// A mel-filter or normalisation graph is a few hundred kilobytes; an encoder is tens of megabytes
-/// at the smallest. The threshold separates the two without hard-coding a repository's file names.
-const PREPROCESSOR_LIMIT_BYTES: u64 = 1024 * 1024;
-
 /// Answers whether a file carries external tensor data.
 fn is_external_data(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".onnx.data")
 }
 
+/// Returns the graph a `.onnx.data` file belongs to.
+///
+/// Multi-graph checkpoints keep a small `.onnx` graph and put the tensors in `<graph>.onnx.data`;
+/// dropping the data file leaves a model that downloads in a second and cannot run.
+fn graph_of_external_data(name: &str) -> Option<&str> {
+    if !is_external_data(name) {
+        return None;
+    }
+    name.get(..name.len() - ".data".len())
+}
+
+/// ONNX graphs below this size are preprocessors, not weights.
+///
+/// A mel-filter or normalisation graph is a few hundred kilobytes; an encoder is tens of megabytes
+/// at the smallest. The threshold separates the two without hard-coding a repository's file names.
+const PREPROCESSOR_LIMIT_BYTES: u64 = 1024 * 1024;
+
+/// Answers whether a graph file belongs to the variant a machine will run.
+fn graph_matches_variant(name: &str, preferred: QuantizationVariant, has_variants: bool) -> bool {
+    match QuantizationVariant::from_label(name) {
+        Some(variant) => variant == preferred,
+        None => !has_variants,
+    }
+}
+
 /// Keeps the files a download must fetch for one weight variant.
 ///
-/// Support files always come along; ONNX weights follow the chosen variant. Two cases matter: a
-/// repository that ships only full precision has no labelled weights at all, so they are kept, and
-/// a repository that ships several variants must not be downloaded whole — the reference checkpoint
-/// offers 652 MB of `int8` next to 2.4 GB of full precision.
+/// The rule has three parts, and each exists because a real repository broke the simpler version:
+/// support files always come along; ONNX weights follow the chosen variant; and a `.onnx.data` file
+/// is kept exactly when its own graph is kept. The last part matters most: the first rule dropped
+/// every `.data` file, which turned a 690 MB encoder into a 2.6 MB stub that loaded nothing.
 #[must_use]
 pub fn files_to_download(files: &[ModelFile], preferred: QuantizationVariant) -> Vec<ModelFile> {
-    let repository_offers_variants = files
+    let has_variants = files
         .iter()
         .any(|file| QuantizationVariant::from_label(file.name()).is_some());
+
+    let kept_graphs: std::collections::HashSet<&str> = files
+        .iter()
+        .map(ModelFile::name)
+        .filter(|name| !is_external_data(name))
+        .filter(|name| !is_repository_metadata(name))
+        .filter(|name| {
+            if !name.to_ascii_lowercase().contains(".onnx") {
+                return true;
+            }
+            graph_matches_variant(name, preferred, has_variants)
+                || files_to_keep_preprocessor(files, name)
+        })
+        .collect();
 
     files
         .iter()
         .filter(|file| !is_repository_metadata(file.name()))
         .filter(|file| {
             let name = file.name();
-            if !name.to_ascii_lowercase().contains(".onnx") {
-                return true;
+            if let Some(graph) = graph_of_external_data(name) {
+                return kept_graphs.contains(graph);
             }
-            match QuantizationVariant::from_label(name) {
-                Some(variant) => variant == preferred,
-                None if is_external_data(name) => false,
-                None if file.size_bytes().get() < PREPROCESSOR_LIMIT_BYTES => true,
-                None => !repository_offers_variants,
-            }
+            kept_graphs.contains(name)
         })
         .cloned()
         .collect()
+}
+
+/// Keeps a small unlabelled graph even when the repository ships quantized weights.
+///
+/// `nemo128.onnx` and `silero_vad.onnx` are preprocessors measured in hundreds of kilobytes; they are
+/// never the weights being chosen between.
+fn files_to_keep_preprocessor(files: &[ModelFile], name: &str) -> bool {
+    files
+        .iter()
+        .any(|file| file.name() == name && file.size_bytes().get() < PREPROCESSOR_LIMIT_BYTES)
+}
+
+/// Checks whether the bundled engine can load a repository at all.
+///
+/// `parakeet-rs` loads one merged graph (`model*.onnx`) plus `tokenizer.json`; a multi-graph
+/// checkpoint built from `encoder`/`decoder`/`joint` files is a different product. Saying so before
+/// a download is the difference between a message and three quarters of a gigabyte of dead weights.
+#[must_use]
+pub fn engine_layout_problem(files: &[ModelFile]) -> Option<String> {
+    let has_tokenizer = files.iter().any(|file| file.name() == "tokenizer.json");
+    let has_merged_graph = files.iter().any(|file| {
+        let name = file.name().to_ascii_lowercase();
+        name.starts_with("model") && name.ends_with(".onnx")
+    });
+
+    match (has_tokenizer, has_merged_graph) {
+        (true, true) => None,
+        (false, true) => Some("the repository has no tokenizer.json".to_owned()),
+        (true, false) => Some(
+            "the engine loads a single model*.onnx graph; this repository splits encoder/decoder/joint"
+                .to_owned(),
+        ),
+        (false, false) => {
+            Some("the repository has neither tokenizer.json nor a single model*.onnx graph".to_owned())
+        }
+    }
 }
 
 /// Guesses the weight variant from the file names the repository offers.
@@ -135,7 +203,13 @@ pub fn files_to_download(files: &[ModelFile], preferred: QuantizationVariant) ->
 /// The smallest variant wins when the repository ships several, because that is the one a machine
 /// below the memory floors can run.
 #[must_use]
-pub fn infer_quantization_from(files: &[ModelFile]) -> QuantizationVariant {
+pub fn infer_quantization_from(files: &[ModelFile], repo: &RepoId) -> QuantizationVariant {
+    // A repository that names its variant (`…-onnx-int4`) states it better than the file names do:
+    // multi-graph checkpoints call their files `encoder.onnx` regardless of the quantization.
+    if let Some(declared) = QuantizationVariant::from_label(repo.name()) {
+        return declared;
+    }
+
     let mut found: Vec<QuantizationVariant> = files
         .iter()
         .filter_map(|file| QuantizationVariant::from_label(file.name()))
@@ -262,7 +336,7 @@ pub async fn inspect_repository(
         .await
         .map_err(|error| error.to_string())?;
 
-    let quantization = infer_quantization_from(&files);
+    let quantization = infer_quantization_from(&files, &repo);
     let needed = files_to_download(&files, quantization);
     let download_bytes = needed
         .iter()
@@ -285,6 +359,8 @@ pub async fn inspect_repository(
             })
             .collect(),
         download_bytes: download_bytes.get(),
+        supported: engine_layout_problem(&files).is_none(),
+        problem: engine_layout_problem(&files),
     })
 }
 
@@ -306,7 +382,10 @@ pub async fn download_model(
         .list_files(&repo)
         .await
         .map_err(|error| error.to_string())?;
-    let needed = files_to_download(&files, infer_quantization_from(&files));
+    if let Some(problem) = engine_layout_problem(&files) {
+        return Err(problem);
+    }
+    let needed = files_to_download(&files, infer_quantization_from(&files, &repo));
     if needed.is_empty() {
         return Err("the repository offers no files to download".to_owned());
     }
@@ -369,6 +448,10 @@ pub fn activate_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn repo_id(raw: &str) -> RepoId {
+        RepoId::parse(raw).expect("valid repository id")
+    }
 
     fn file(name: &str, size: u64) -> ModelFile {
         ModelFile::new(name.to_owned(), ByteCount::new(size))
@@ -437,6 +520,83 @@ mod tests {
     }
 
     #[test]
+    fn external_tensor_data_is_kept_with_its_own_graph() {
+        // Shape of onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4: a small graph plus the
+        // tensors beside it. The first rule dropped the data and shipped a 2.6 MB stub.
+        let catalogue = [
+            file("encoder.onnx", 2_677_548),
+            file("encoder.onnx.data", 690_089_984),
+            file("decoder.onnx", 4_696),
+            file("decoder.onnx.data", 59_785_216),
+            file("tokenizer.json", 642_525),
+        ];
+
+        let needed = files_to_download(&catalogue, QuantizationVariant::Int4);
+        let names: Vec<&str> = needed.iter().map(ModelFile::name).collect();
+
+        assert!(names.contains(&"encoder.onnx"));
+        assert!(names.contains(&"encoder.onnx.data"));
+        assert!(names.contains(&"decoder.onnx.data"));
+        assert!(
+            needed
+                .iter()
+                .fold(0_u64, |sum, file| sum + file.size_bytes().get())
+                > 750_000_000,
+            "the tensors must be part of the download"
+        );
+    }
+
+    #[test]
+    fn the_repository_name_decides_the_variant_when_files_do_not_say() {
+        let catalogue = [
+            file("encoder.onnx", 2_677_548),
+            file("tokenizer.json", 642_525),
+        ];
+        let repo = repo_id("onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4");
+
+        assert_eq!(
+            infer_quantization_from(&catalogue, &repo),
+            QuantizationVariant::Int4
+        );
+    }
+
+    #[test]
+    fn a_multi_graph_repository_is_reported_as_unloadable_before_downloading_it() {
+        let catalogue = [
+            file("encoder.onnx", 2_677_548),
+            file("decoder.onnx", 4_696),
+            file("joint.onnx", 2_136),
+            file("tokenizer.json", 642_525),
+        ];
+
+        let problem = engine_layout_problem(&catalogue).expect("this layout cannot be loaded");
+
+        assert!(
+            problem.contains("model*.onnx"),
+            "the message says what is missing: {problem}"
+        );
+    }
+
+    #[test]
+    fn a_single_merged_graph_with_a_tokenizer_is_loadable() {
+        let catalogue = [
+            file("model_int8.onnx", 652_184_014),
+            file("tokenizer.json", 642_525),
+        ];
+
+        assert!(engine_layout_problem(&catalogue).is_none());
+    }
+
+    #[test]
+    fn a_repository_without_a_tokenizer_says_so() {
+        let catalogue = [file("model.onnx", 100)];
+
+        let problem = engine_layout_problem(&catalogue).expect("a tokenizer is required");
+
+        assert!(problem.contains("tokenizer.json"));
+    }
+
+    #[test]
     fn a_repository_that_only_ships_full_precision_keeps_its_weights() {
         let catalogue = [
             file("encoder-model.onnx", 41_770_866),
@@ -460,7 +620,7 @@ mod tests {
         ];
 
         assert_eq!(
-            infer_quantization_from(&catalogue),
+            infer_quantization_from(&catalogue, &repo_id("owner/model")),
             QuantizationVariant::Int4
         );
     }
@@ -469,7 +629,7 @@ mod tests {
     fn a_repository_without_quantized_weights_is_reported_as_full_precision() {
         let catalogue = [file("encoder-model.onnx", 100)];
         assert_eq!(
-            infer_quantization_from(&catalogue),
+            infer_quantization_from(&catalogue, &repo_id("owner/model")),
             QuantizationVariant::Fp32
         );
     }

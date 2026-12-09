@@ -385,3 +385,24 @@ con la forma real del catálogo, int8 queda por debajo de 700 MB frente a 3.1 GB
 regla, incluida la del repositorio que solo publica precisión completa.
 Evidencia: 96 pruebas en la suite normal, 97 con `asr-onnx`, clippy sin lints en ambas, `fmt` limpio,
 `svelte-check` 0/0, `npm run build` OK, `scripts/contract-check.sh` PASA.
+
+L19 (defecto reportado por el usuario: "ese modelo no puede pesar 5 MB"): tres causas, las tres mías.
+(1) `files_to_download` descartaba los `.onnx.data`, y en los checkpoints multi-grafo ahí están los
+tensores: `encoder.onnx` son 2.6 MB de grafo y `encoder.onnx.data` son 690 MB de pesos, así que se descargó
+un modelo de 5 MB que no podía cargar nada. Ahora un `.onnx.data` se conserva exactamente cuando se conserva
+su propio grafo, con prueba que fija la forma real del repositorio.
+(2) La cuantización se infería solo de los nombres de archivo, y ese repo rotula el int4 en el **nombre del
+repositorio** (`-onnx-int4`) mientras sus archivos se llaman `encoder.onnx`. Ahora el nombre del repo manda
+cuando los archivos no dicen nada.
+(3) La interfaz mostraba "Cargado" porque `activate_model` solo enviaba la orden al hilo; nadie confirmaba la
+carga. Ahora el hilo emite `models://loaded` con `{repoId, ok, error}` y la interfaz refleja el resultado real.
+Hallazgo adicional, con evidencia del código instalado: `parakeet-rs 0.5` carga **un grafo único**
+(`model.onnx`, `model_fp16.onnx`, `model_int8.onnx`, `model_q4.onnx`, con reserva a cualquier `.onnx`) más
+`tokenizer.json`. Los repos probados no cumplen ese formato: `onnx-community/nemotron-…-int4` es multi-grafo
+(encoder/decoder/joint) y `istupakov/parakeet-tdt-0.6b-v2-onnx` no trae `tokenizer.json`. Se añadió
+`engine_layout_problem`, que se evalúa en la inspección y **bloquea la descarga** con el motivo, para no volver
+a bajar tres cuartos de gigabyte inutilizables.
+Evidencia: 101 pruebas (apagada) y 106 (con `asr-onnx`), clippy sin lints en ambas, `fmt` limpio,
+`svelte-check` 0/0, `npm run build` OK, `scripts/contract-check.sh` PASA.
+Pendiente de decisión del usuario: soportar subcarpetas (`altunenes/parakeet-rs/cohere-transcribe-2.0`),
+elegir un repo con `model*.onnx` + `tokenizer.json`, o cambiar al adaptador Whisper ONNX multi-grafo.

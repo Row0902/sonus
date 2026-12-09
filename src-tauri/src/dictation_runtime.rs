@@ -196,6 +196,7 @@ fn run_dictation_thread(
         }
     };
 
+    let emitter = app.clone();
     let engine: Arc<Mutex<Box<dyn AsrEngine>>> =
         Arc::new(Mutex::new(active_engine(models_root, hardware.as_ref())));
     let observer = Arc::new(WindowObserver {
@@ -227,10 +228,22 @@ fn run_dictation_thread(
                     tracing::warn!(%error, "the microphone did not close cleanly");
                 }
             }
-            DictationCommand::Load(repo) => match runtime.block_on(session.load_model(repo)) {
-                Ok(()) => tracing::info!("a model is loaded and ready"),
-                Err(error) => tracing::warn!(%error, "the model could not be loaded"),
-            },
+            DictationCommand::Load(repo) => {
+                let outcome = runtime.block_on(session.load_model(repo.clone()));
+                match &outcome {
+                    Ok(()) => tracing::info!(%repo, "a model is loaded and ready"),
+                    Err(error) => tracing::warn!(%error, %repo, "the model could not be loaded"),
+                }
+                // The interface cannot know whether a session came up; it is told.
+                let payload = serde_json::json!({
+                    "repoId": repo.as_str(),
+                    "ok": outcome.is_ok(),
+                    "error": outcome.as_ref().err().map(ToString::to_string),
+                });
+                if let Err(error) = emitter.emit("models://loaded", payload) {
+                    tracing::warn!(%error, "no window received the load result");
+                }
+            }
             DictationCommand::Shutdown => break,
         }
     }

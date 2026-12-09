@@ -53,6 +53,15 @@ export interface RepositoryInspection {
   readonly quantization: string;
   readonly files: readonly RepositoryFile[];
   readonly downloadBytes: number;
+  readonly supported: boolean;
+  readonly problem: string | null;
+}
+
+/** What `models://loaded` reports after an activation attempt. */
+export interface ModelLoadedPayload {
+  readonly repoId: string;
+  readonly ok: boolean;
+  readonly error: string | null;
 }
 
 /** What `installed_models` answers. */
