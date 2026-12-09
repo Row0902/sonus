@@ -1,4 +1,4 @@
-// Typed mirror of the IPC payloads declared in CONTRACT.md §5.
+// Typed mirror of the IPC payloads declared in CONTRACT.md §6.
 // Keep this file in step with `src-tauri/src/commands/mod.rs`.
 
 export type DictationState = "idle" | "listening" | "transcribing" | "inserted" | "error";

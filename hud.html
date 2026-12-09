@@ -6,13 +6,7 @@
     <title>Sonus HUD</title>
   </head>
   <body class="hud-body">
-    <!-- The HUD window is never focusable; it only announces state transitions. -->
-    <div id="hud" class="hud-root" role="status" aria-live="polite" aria-atomic="true">
-      <p class="hud-state" id="hud-state">Sonus en espera</p>
-      <div class="hud-meter" aria-hidden="true">
-        <span class="hud-meter-fill" id="hud-meter-fill"></span>
-      </div>
-    </div>
+    <div id="app"></div>
     <script type="module" src="/src/hud.ts"></script>
   </body>
 </html>

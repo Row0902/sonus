@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "vite build",
+    "check": "svelte-check --fail-on-warnings",
     "preview": "vite preview",
     "tauri": "tauri",
     "contract": "bash scripts/contract-check.sh"
@@ -17,10 +18,13 @@
     "@tauri-apps/plugin-store": "^2.5.1"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.0",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
+    "typescript": "^6.0.3",
     "vite": "^8.4.2"
   }
 }
