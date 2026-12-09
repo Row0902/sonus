@@ -252,3 +252,17 @@ modelos; el catálogo de ejemplo vive en `src/fixtures/preview-catalogue.ts`, so
 `import.meta.env.DEV` y se muestra con insignia "Vista previa", y todas las acciones cuyo comando IPC no existe
 están deshabilitadas con nota visible. Evidencia: `svelte-check` 0 errores y 0 avisos, `npm run build` OK
 (15.18 kB de CSS), `scripts/contract-check.sh` PASA, app en ejecución sin errores en el log de Vite.
+
+L12 (vistas dedicadas y tono breve): router por hash en `src/router.svelte.ts` (`ROUTES`, `goTo`,
+`startRouter`, `currentLabel`); cada opción del menú renderiza solo su vista (`views/StateView`,
+`ModelsView`, `HardwareView`, `SettingsView`) mediante un `{#if}` en `App.svelte`, sin apilar pantallas. La
+navegación son enlaces reales con `aria-current="page"` y `Alt + 1..4` reutiliza el mismo `goTo`. Al cambiar de
+vista el foco se mueve al `h1` (`tabindex="-1"`) y una única región `aria-live="polite"` anuncia "Vista: …",
+una sola vez. Texto recortado: se eliminaron el párrafo largo de ayuda, la nota extensa del catálogo y la
+explicación de ajustes; quedan rótulos cortos ("Catálogo: pendiente de IPC", "Acciones: pendientes de IPC",
+"Sin persistencia todavía"), que siguen siendo veraces. Encaje en escritorio: `app-shell` con
+`height: 100vh; overflow: hidden`, `app-main` con `min-height: 0` y su propio scroll con
+`scrollbar-gutter: stable` (evita el salto entre vistas), barra lateral con zona desplazable propia
+(`sidebar-scroll`) y cabecera/marca y barra inferior ancladas con `flex: none`, más `body { overflow: hidden }`.
+Evidencia: `svelte-check` 0 errores y 0 avisos, `npm run build` OK, `scripts/contract-check.sh` PASA, app en
+ejecución sin errores de Vite.

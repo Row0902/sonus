@@ -133,6 +133,9 @@ sessions after the configured idle window.
   through `aria-live`. The HUD root carries `aria-live="polite"`; errors use `aria-live="assertive"`.
 - Focus is always visible: a `focus-visible:outline-2` ring with contrast at or above the AA ratio, logical
   tab order, `Escape` closes the open dialog and cancels an active dictation, and no focus is trapped.
+- Each section is its own view behind a hash route, and only the active view is rendered. Changing view moves
+  focus to that view's heading and announces it once through a single polite region, so a reader never has to
+  traverse screens it is not on.
 - The HUD window declares `focusable: false` and never takes focus from the window being dictated into.
 - Sample catalogue data may appear only behind `import.meta.env.DEV` and only with a visible `Vista previa`
   badge; a production build shows the real inventory or an empty state, never invented models, latencies,

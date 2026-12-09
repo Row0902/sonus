@@ -32,14 +32,12 @@
     const step = width / bars;
     const barWidth = Math.max(1, step * 0.55);
     const middle = height / 2;
-    // A fixed silhouette keeps the drawing stable; the live level scales it.
     const silhouette = (index: number): number =>
       0.25 + 0.75 * Math.abs(Math.sin(index * 1.7) * Math.cos(index * 0.31));
 
     context.fillStyle = ratio > 0.01 ? "#35e29b" : "#1c3a30";
     for (let index = 0; index < bars; index += 1) {
-      const magnitude = ratio * silhouette(index);
-      const barHeight = Math.max(barWidth, magnitude * height * 0.9);
+      const barHeight = Math.max(barWidth, ratio * silhouette(index) * height * 0.9);
       const x = index * step + (step - barWidth) / 2;
       context.fillRect(x, middle - barHeight / 2, barWidth, barHeight);
     }
@@ -53,8 +51,12 @@
   }
 </script>
 
-<section class="panel" id="estado" tabindex="-1" aria-labelledby="titulo-consola">
-  <h2 class="panel-title" id="titulo-consola">Consola de Captura y Audio</h2>
+<section class="panel" aria-labelledby="titulo-captura">
+  <h2 class="panel-title" id="titulo-captura">Captura</h2>
+  <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{dictation.message}</p>
+  {#if dictation.state === "error"}
+    <p class="hint-strip" role="alert" aria-live="assertive">Error de dictado</p>
+  {/if}
 
   <div class="capture-grid">
     <div class="waveform-frame">
@@ -62,34 +64,30 @@
     </div>
 
     <div>
-      <h3 class="capture-heading">
-        {isCapturing ? "Escuchando" : "Escuchando en segundo plano"}
-      </h3>
+      <h3 class="capture-heading">{isCapturing ? "Escuchando" : "En espera"}</h3>
       <p class="capture-copy">
-        Presiona <span class="keycap">Ctrl</span> + <span class="keycap">Shift</span> +
-        <span class="keycap">Espacio</span> para dictar en cualquier ventana.
+        <span class="keycap">Ctrl</span> + <span class="keycap">Shift</span> +
+        <span class="keycap">Espacio</span>
       </p>
 
       <div class="toggle-grid">
         <label class="toggle-row">
           <input type="checkbox" bind:checked={behaviour.restoreClipboard} />
-          Restaurar portapapeles
+          Portapapeles
         </label>
         <label class="toggle-row">
           <input type="checkbox" bind:checked={behaviour.autoEnter} />
-          Enviar Enter automático
+          Enter automático
         </label>
         <label class="toggle-row">
           <input type="checkbox" bind:checked={behaviour.cueTones} />
-          Pitidos de audio (Cue tones)
+          Pitidos
         </label>
         <label class="toggle-row">
           <input type="checkbox" bind:checked={behaviour.hideHudWhenIdle} />
-          Ocultar HUD en reposo
+          Ocultar HUD
         </label>
       </div>
-
-      <p class="hint-strip">El texto transcrito se escribirá directamente donde esté tu cursor.</p>
     </div>
   </div>
 </section>

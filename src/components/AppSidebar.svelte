@@ -1,5 +1,6 @@
 <script lang="ts">
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+  import { ROUTES, goTo, router } from "../router.svelte";
   import { dictation, hardware, level } from "../state.svelte";
 
   const meterPercent = $derived(Math.round(Math.min(Math.max(level.rms, 0), 1) * 100));
@@ -10,18 +11,18 @@
     if (!profile) {
       return "Detectando hardware…";
     }
-    return `Conectado local · ${profile.backend} · ${profile.cpuPhysical} núcleos físicos`;
+    return `${profile.backend} · ${profile.cpuPhysical} núcleos`;
   });
 
-  /** Brings the focus-less HUD pill on screen; it never takes focus. */
+  /** Brings the focus-less HUD pill on screen. */
   async function revealHud(): Promise<void> {
     const hud = await WebviewWindow.getByLabel("hud");
     await hud?.show();
   }
 </script>
 
-<aside class="app-sidebar" aria-label="Navegación y acceso rápido">
-  <div>
+<aside class="app-sidebar" aria-label="Navegación">
+  <div class="sidebar-brand">
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 48 48" role="img" aria-label="Sonus">
         <path
@@ -35,62 +36,56 @@
       </svg>
       <div>
         <p class="brand-name">Sonus</p>
-        <p class="brand-tagline">Dictado Local Offline</p>
+        <p class="brand-tagline">Dictado local</p>
       </div>
     </div>
-    <p class="privacy-badge">100% PRIVADO · OFFLINE</p>
+    <p class="privacy-badge">100% OFFLINE</p>
   </div>
 
-  <nav aria-label="Secciones de Sonus">
+  <nav aria-label="Vistas">
     <ul class="nav-list">
-      <li>
-        <a class="nav-link" href="#estado" aria-current="page">
-          Estado &amp; Dictado <span class="nav-hint">Alt + 1</span>
-        </a>
-      </li>
-      <li>
-        <a class="nav-link" href="#modelos">
-          Modelos &amp; Hugging Face <span class="nav-hint">Alt + 2</span>
-        </a>
-      </li>
-      <li>
-        <a class="nav-link" href="#hardware">
-          Hardware &amp; Rendimiento <span class="nav-hint">Alt + 3</span>
-        </a>
-      </li>
-      <li>
-        <a class="nav-link" href="#ajustes">
-          Configuración Global <span class="nav-hint">Alt + 4</span>
-        </a>
-      </li>
+      {#each ROUTES as route (route.id)}
+        <li>
+          <a
+            class="nav-link"
+            href="#/{route.id}"
+            aria-current={router.current === route.id ? "page" : undefined}
+            onclick={(event) => {
+              event.preventDefault();
+              goTo(route.id);
+            }}
+          >
+            {route.label}
+            <span class="nav-hint">Alt + {route.shortcut}</span>
+          </a>
+        </li>
+      {/each}
     </ul>
   </nav>
 
-  <section class="sidebar-block" aria-labelledby="acceso-rapido">
-    <h2 class="sidebar-block-title" id="acceso-rapido">Acceso Rápido</h2>
+  <div class="sidebar-scroll">
+    <section class="sidebar-block" aria-labelledby="acceso-rapido">
+      <h2 class="sidebar-block-title" id="acceso-rapido">Acceso rápido</h2>
 
-    <p class="field-label" id="atajo-actual">Atajo</p>
-    <p aria-labelledby="atajo-actual">
-      <span class="keycap">Ctrl</span> + <span class="keycap">Shift</span> +
-      <span class="keycap">Espacio</span>
-    </p>
+      <p class="field-label">Atajo</p>
+      <p>
+        <span class="keycap">Ctrl</span> + <span class="keycap">Shift</span> +
+        <span class="keycap">Espacio</span>
+      </p>
 
-    <p class="field-label">Modo</p>
-    <p>Mantener para hablar (Push-to-Talk)</p>
+      <p class="field-label">Modo</p>
+      <p>Push-to-Talk</p>
 
-    <p class="field-label" id="microfono-actual">Micrófono del sistema</p>
-    <progress class="meter" aria-labelledby="microfono-actual" max="100" value={meterPercent}
-    ></progress>
-    <p class="metric-detail">
-      {isCapturing ? "Capturando" : "En espera"} · nivel {meterPercent} %
-    </p>
-  </section>
+      <p class="field-label" id="microfono-actual">
+        Micrófono · {isCapturing ? "activo" : "en espera"}
+      </p>
+      <progress class="meter" aria-labelledby="microfono-actual" max="100" value={meterPercent}
+      ></progress>
+    </section>
+  </div>
 
   <div class="sidebar-footer">
     <p class="status-dot">{hardwareLine}</p>
-    <p class="status-dot status-dot--idle">Sin telemetría · todo local</p>
-    <p>
-      <button class="btn" type="button" onclick={revealHud}>Ver HUD flotante</button>
-    </p>
+    <button class="btn" type="button" onclick={revealHud}>Ver HUD</button>
   </div>
 </aside>

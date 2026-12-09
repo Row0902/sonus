@@ -6,26 +6,22 @@
   }
 </script>
 
-<section class="panel" id="modelos" tabindex="-1" aria-labelledby="titulo-modelos">
-  <h2 class="panel-title" id="titulo-modelos">Gestor de Modelos de Hugging Face</h2>
-  <p class="metric-detail">Modelos ASR · Descarga desde Hugging Face</p>
+<section class="panel" aria-labelledby="titulo-modelos">
+  <h2 class="panel-title" id="titulo-modelos">Hugging Face</h2>
 
   <form class="repo-form" aria-describedby="catalogo-pendiente" onsubmit={preventSubmit}>
-    <label class="sr-only" for="repo-id">Repositorio de Hugging Face</label>
+    <label class="sr-only" for="repo-id">Repositorio</label>
     <input
       id="repo-id"
       class="repo-input"
       name="repo-id"
       type="text"
       readonly
-      placeholder="Pegar Repo ID de Hugging Face… (ej. istupakov/parakeet-tdt-0.6b-v2-onnx)"
+      placeholder="owner/repo"
     />
-    <button class="btn btn--primary" type="submit" disabled>Inspeccionar &amp; Descargar</button>
+    <button class="btn btn--primary" type="submit" disabled>Inspeccionar</button>
   </form>
-  <p class="metric-detail" id="catalogo-pendiente">
-    La consulta al catálogo se habilita cuando exista el comando IPC de modelos; hoy el gestor solo
-    muestra el inventario conocido.
-  </p>
+  <p class="metric-detail" id="catalogo-pendiente">Catálogo: pendiente de IPC</p>
 
   <InstalledModelsList />
 </section>

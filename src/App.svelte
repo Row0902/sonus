@@ -1,54 +1,67 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import AppSidebar from "./components/AppSidebar.svelte";
-  import CaptureConsole from "./components/CaptureConsole.svelte";
-  import DictationHeader from "./components/DictationHeader.svelte";
-  import HardwareStatusBanner from "./components/HardwareStatusBanner.svelte";
-  import HuggingFaceModelExplorer from "./components/HuggingFaceModelExplorer.svelte";
-  import ShortcutAndAudioSettings from "./components/ShortcutAndAudioSettings.svelte";
-  import { loadPreviewCatalogueWhenAvailable, hardware } from "./state.svelte";
+  import HardwareView from "./views/HardwareView.svelte";
+  import ModelsView from "./views/ModelsView.svelte";
+  import SettingsView from "./views/SettingsView.svelte";
+  import StateView from "./views/StateView.svelte";
+  import { ROUTES, currentLabel, goTo, router, startRouter } from "./router.svelte";
+  import { hardware, loadPreviewCatalogueWhenAvailable } from "./state.svelte";
 
   loadPreviewCatalogueWhenAvailable();
 
   const backend = $derived(hardware.profile?.backend ?? "detectando");
+  const announcement = $derived(`Vista: ${currentLabel()}`);
 
-  const SECTION_SHORTCUTS: Readonly<Record<string, string>> = {
-    "1": "estado",
-    "2": "modelos",
-    "3": "hardware",
-    "4": "ajustes",
-  };
+  onMount(() => startRouter());
 
-  /** Moves focus to the section the Alt + digit shortcut names. */
+  // A view change moves focus to its heading, so the reader announces the new screen once.
+  $effect(() => {
+    const route = router.current;
+    if (!route) {
+      return;
+    }
+    document.title = `Sonus — ${currentLabel()}`;
+    document.getElementById("view-title")?.focus();
+  });
+
+  /** Alt + digit jumps to the matching view. */
   function handleShortcut(event: KeyboardEvent): void {
     if (!event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
-    const sectionId = SECTION_SHORTCUTS[event.key];
-    if (!sectionId) {
+    const match = ROUTES.find((route) => route.shortcut === event.key);
+    if (!match) {
       return;
     }
     event.preventDefault();
-    document.getElementById(sectionId)?.focus();
+    goTo(match.id);
   }
 </script>
 
 <svelte:window onkeydown={handleShortcut} />
 
-<a class="skip-link" href="#contenido">Saltar al contenido principal</a>
+<a class="skip-link" href="#view-title">Ir al contenido</a>
+
+<p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
 
 <div class="app-shell">
   <AppSidebar />
 
-  <main id="contenido" class="app-main">
-    <DictationHeader />
-    <CaptureConsole />
-    <HardwareStatusBanner />
-    <HuggingFaceModelExplorer />
-    <ShortcutAndAudioSettings />
+  <main class="app-main">
+    {#if router.current === "estado"}
+      <StateView />
+    {:else if router.current === "modelos"}
+      <ModelsView />
+    {:else if router.current === "hardware"}
+      <HardwareView />
+    {:else}
+      <SettingsView />
+    {/if}
   </main>
 
   <footer class="app-statusbar">
-    <p>Inferencia 100 % offline · Sin telemetría · Backend {backend}</p>
-    <p>Sonus v0.1.0 · Atajos globales · Modo accesible · Tecla ESC cancela</p>
+    <p>v0.1.0 · 100 % offline · {backend}</p>
+    <p>Alt + 1…4 cambia de vista · ESC cancela</p>
   </footer>
 </div>

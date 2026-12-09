@@ -2,12 +2,12 @@
   import { behaviour } from "../state.svelte";
 </script>
 
-<section class="panel" id="ajustes" tabindex="-1" aria-labelledby="titulo-ajustes">
-  <h2 class="panel-title" id="titulo-ajustes">Configuración Global</h2>
+<section class="panel" aria-labelledby="titulo-ajustes">
+  <h2 class="panel-title" id="titulo-ajustes">Atajos y audio</h2>
 
-  <form aria-describedby="ajustes-pendientes">
+  <form>
     <fieldset>
-      <legend class="field-label">Atajo de dictado</legend>
+      <legend class="field-label">Atajo</legend>
       <label class="sr-only" for="shortcut">Combinación de teclas</label>
       <input
         id="shortcut"
@@ -20,24 +20,24 @@
     </fieldset>
 
     <fieldset>
-      <legend class="field-label">Modo de dictado</legend>
+      <legend class="field-label">Modo</legend>
       <label class="toggle-row">
         <input type="radio" name="mode" value="push-to-talk" checked />
-        Mantener para hablar (Push-to-Talk)
+        Push-to-Talk
       </label>
       <label class="toggle-row">
         <input type="radio" name="mode" value="toggle" disabled />
-        Alternar (Toggle) — se habilita con el atajo global
+        Toggle
       </label>
     </fieldset>
 
     <fieldset>
-      <legend class="field-label">Retroalimentación y ciclo de vida</legend>
+      <legend class="field-label">Audio</legend>
       <label class="toggle-row">
         <input type="checkbox" bind:checked={behaviour.cueTones} />
-        Pitidos sutiles al iniciar y detener la captura
+        Pitidos
       </label>
-      <label class="toggle-row" for="idle-minutes">Minutos de inactividad antes de descargar el modelo</label>
+      <label class="toggle-row" for="idle-minutes">Minutos antes de descargar el modelo</label>
       <input
         id="idle-minutes"
         class="repo-input"
@@ -51,7 +51,5 @@
     </fieldset>
   </form>
 
-  <p class="metric-detail" id="ajustes-pendientes">
-    Estos controles aún no se persisten: el almacenamiento de ajustes llega con los comandos IPC.
-  </p>
+  <p class="metric-detail">Sin persistencia todavía</p>
 </section>

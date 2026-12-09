@@ -2,69 +2,62 @@
   import { models } from "../state.svelte";
   import type { ModelAvailability } from "../ipc";
 
-  /** Label shown on the left badge of a row. */
   function badgeLabel(availability: ModelAvailability): string {
     switch (availability) {
       case "active":
-        return "Activo · Streaming";
+        return "Activo";
       case "installed":
         return "Instalado";
       case "available":
-        return "Disponible en HF";
+        return "Disponible";
     }
   }
 
-  /** Action label for a row, or null when the model is already active. */
-  function actionLabel(availability: ModelAvailability, sizeMb: number): string | null {
+  function actionLabel(availability: ModelAvailability, sizeMb: number): string {
     switch (availability) {
       case "active":
-        return null;
+        return "Predeterminado";
       case "installed":
-        return "Usar este modelo";
+        return "Usar";
       case "available":
-        return `Descargar (${sizeMb} MB)`;
+        return `Descargar ${sizeMb} MB`;
     }
   }
 </script>
 
 <div>
   {#if models.usingPreview}
-    <p class="hint-strip" id="datos-de-ejemplo">
-      <span class="badge badge--preview">Vista previa</span>
-      Estas entradas son de ejemplo hasta que exista el comando IPC de catálogo; ninguna está descargada.
+    <p class="metric-detail">
+      <span class="badge badge--preview">Ejemplo</span>
+      Inventario de muestra
     </p>
   {/if}
 
   {#if models.entries.length === 0}
-    <p>Sin modelos instalados todavía.</p>
+    <p>Sin modelos instalados</p>
   {:else}
-    <ul class="model-list" aria-label="Inventario de modelos">
+    <ul class="model-list" aria-label="Modelos">
       {#each models.entries as entry (entry.id)}
         <li class="model-row {entry.availability === 'active' ? 'model-row--active' : ''}">
           <div>
             <p class="model-name">
               <span class="badge badge--{entry.availability}">{badgeLabel(entry.availability)}</span>
-              {entry.name} ({entry.quantization})
+              {entry.name}
             </p>
-            <p class="model-meta">
-              {entry.repoId} · {entry.sizeMb} MB · {entry.traits.join(" · ")}
-            </p>
+            <p class="model-meta">{entry.quantization} · {entry.sizeMb} MB · {entry.traits.join(" · ")}</p>
           </div>
 
-          {#if actionLabel(entry.availability, entry.sizeMb)}
-            <button class="btn" type="button" disabled aria-describedby="acciones-pendientes">
-              {actionLabel(entry.availability, entry.sizeMb)}
-            </button>
-          {:else}
-            <button class="btn btn--primary" type="button" disabled aria-describedby="acciones-pendientes">
-              Activo (Predeterminado)
-            </button>
-          {/if}
+          <button
+            class={entry.availability === "active" ? "btn btn--primary" : "btn"}
+            type="button"
+            disabled
+            aria-describedby="acciones-pendientes"
+          >
+            {actionLabel(entry.availability, entry.sizeMb)}
+          </button>
         </li>
       {/each}
     </ul>
-    <p class="metric-detail" id="acciones-pendientes">
-      Las acciones de descarga y activación se conectan con el comando IPC de modelos.
-    </p>
+    <p class="metric-detail" id="acciones-pendientes">Acciones: pendientes de IPC</p>
   {/if}
 </div>
