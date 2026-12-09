@@ -69,3 +69,5 @@ unused_must_use = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"

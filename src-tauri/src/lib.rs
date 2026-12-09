@@ -3,7 +3,10 @@
 //! The crate is split into a pure core (`domain`, `application`) and a replaceable edge
 //! (`infrastructure`, `commands`). See `CONTRACT.md` §3 for the layering rules that
 //! `scripts/contract-check.sh` enforces.
-#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub mod application;
 pub mod domain;

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::domain::audio::{AudioFrame, TranscriptionEvent};
 use crate::domain::dictation::Announcement;
 use crate::domain::hardware::HardwareProfile;
-use crate::domain::model::{ModelFile, ModelManifest, RepoId};
+use crate::domain::model::{ByteCount, ModelFile, ModelManifest, RepoId};
 
 /// The single error type crossing a port boundary.
 ///
@@ -65,7 +65,7 @@ pub struct DownloadRequest {
 /// loop that also has to keep the UI responsive.
 pub trait ProgressReporter: Send + Sync {
     /// Records the bytes transferred so far for one file.
-    fn report(&self, file: &str, bytes_done: u64, bytes_total: u64);
+    fn report(&self, file: &str, bytes_done: ByteCount, bytes_total: ByteCount);
 }
 
 /// Lists repositories and fetches their files.

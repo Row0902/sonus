@@ -62,12 +62,15 @@ impl IdlePolicy {
 }
 
 /// Owns the engine and keeps it in step with the idle policy.
-pub struct RuntimeManager<E: AsrEngine> {
+///
+/// Named for what it holds rather than for "managing" something: it owns one engine and one
+/// policy, and its job is to release the engine once the idle window elapses.
+pub struct ResidentEngine<E: AsrEngine> {
     engine: E,
     policy: IdlePolicy,
 }
 
-impl<E: AsrEngine> RuntimeManager<E> {
+impl<E: AsrEngine> ResidentEngine<E> {
     /// Wraps an engine with a policy.
     #[must_use]
     pub const fn new(engine: E, policy: IdlePolicy) -> Self {
@@ -100,7 +103,10 @@ impl<E: AsrEngine> RuntimeManager<E> {
     /// # Errors
     ///
     /// Returns [`PortError::Engine`] when the runtime refuses to drop a session.
-    pub async fn release_sessions_if_idle_for(&mut self, idle_for: Duration) -> Result<bool, PortError> {
+    pub async fn release_sessions_if_idle_for(
+        &mut self,
+        idle_for: Duration,
+    ) -> Result<bool, PortError> {
         if !self.engine.is_loaded() || !self.policy.should_unload_now(idle_for) {
             return Ok(false);
         }
@@ -115,7 +121,7 @@ mod tests {
     use crate::domain::audio::{AudioFrame, Transcript, TranscriptionEvent};
     use crate::domain::model::ModelManifest;
 
-    /// An engine that records what the manager asked it to do.
+    /// An engine that records what the caller asked it to do.
     #[derive(Default)]
     struct RecordingEngine {
         loaded: bool,
@@ -155,8 +161,14 @@ mod tests {
 
     #[test]
     fn the_default_window_is_ten_minutes() {
-        assert_eq!(IdlePolicy::default().window().duration(), Duration::from_secs(600));
-        assert_eq!(IdleUnloadAfter::from_minutes(0).duration(), Duration::from_secs(60));
+        assert_eq!(
+            IdlePolicy::default().window().duration(),
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            IdleUnloadAfter::from_minutes(0).duration(),
+            Duration::from_secs(60)
+        );
     }
 
     #[test]
@@ -169,38 +181,38 @@ mod tests {
 
     #[tokio::test]
     async fn a_cold_engine_is_not_asked_to_unload_again() {
-        let mut manager = RuntimeManager::new(RecordingEngine::default(), IdlePolicy::default());
+        let mut resident = ResidentEngine::new(RecordingEngine::default(), IdlePolicy::default());
 
-        let released = manager
+        let released = resident
             .release_sessions_if_idle_for(Duration::from_secs(3_600))
             .await
             .expect("a cold engine cannot fail to unload");
 
         assert!(!released);
-        assert_eq!(manager.engine().unloads, 0);
+        assert_eq!(resident.engine().unloads, 0);
     }
 
     #[tokio::test]
     async fn a_resident_engine_is_released_once_the_window_elapses() {
-        let engine = RecordingEngine {
+        let recording = RecordingEngine {
             loaded: true,
             unloads: 0,
         };
-        let mut manager = RuntimeManager::new(engine, IdlePolicy::default());
+        let mut resident = ResidentEngine::new(recording, IdlePolicy::default());
 
-        let released_early = manager
+        let released_early = resident
             .release_sessions_if_idle_for(Duration::from_secs(60))
             .await
             .expect("a short idle must not fail");
         assert!(!released_early);
-        assert!(manager.holds_sessions());
+        assert!(resident.holds_sessions());
 
-        let released_late = manager
+        let released_late = resident
             .release_sessions_if_idle_for(Duration::from_secs(900))
             .await
             .expect("an unload must succeed");
         assert!(released_late);
-        assert!(!manager.holds_sessions());
-        assert_eq!(manager.engine().unloads, 1);
+        assert!(!resident.holds_sessions());
+        assert_eq!(resident.engine().unloads, 1);
     }
 }

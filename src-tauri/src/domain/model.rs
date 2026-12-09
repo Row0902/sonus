@@ -78,10 +78,7 @@ impl AsrArchitecture {
     pub fn infer_from_repo(repo: &RepoId) -> Self {
         const STREAMING_MARKERS: [&str; 4] = ["streaming", "nemotron", "parakeet-tdt", "moonshine"];
         let name = repo.as_str().to_ascii_lowercase();
-        if STREAMING_MARKERS
-            .iter()
-            .any(|marker| name.contains(marker))
-        {
+        if STREAMING_MARKERS.iter().any(|marker| name.contains(marker)) {
             Self::Streaming
         } else {
             Self::Batch
@@ -139,18 +136,56 @@ impl QuantizationVariant {
     }
 }
 
+/// A byte count, so bytes never travel where mebibytes are expected.
+///
+/// The domain keeps [`crate::domain::hardware::RamMb`] and `VramMb` for memory and this type for
+/// transfer sizes, because mixing bytes with mebibytes is the exact mistake this newtype makes
+/// uncompilable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ByteCount(u64);
+
+impl ByteCount {
+    /// No bytes at all.
+    pub const ZERO: Self = Self(0);
+
+    /// Wraps a byte measurement.
+    #[must_use]
+    pub const fn new(bytes: u64) -> Self {
+        Self(bytes)
+    }
+
+    /// Returns the count in bytes.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// Reports whether nothing has been transferred.
+    #[must_use]
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Adds two counts without wrapping.
+    #[must_use]
+    pub const fn plus(self, other: Self) -> Self {
+        Self(self.0.saturating_add(other.0))
+    }
+}
+
 /// One downloadable file inside a model repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelFile {
     name: String,
-    size_bytes: u64,
+    size_bytes: ByteCount,
 }
 
 impl ModelFile {
     /// Builds a file entry from its repository path and size.
     #[must_use]
-    pub fn new(name: String, size_bytes: u64) -> Self {
+    pub fn new(name: String, size_bytes: ByteCount) -> Self {
         Self { name, size_bytes }
     }
 
@@ -162,7 +197,7 @@ impl ModelFile {
 
     /// Returns the size in bytes.
     #[must_use]
-    pub const fn size_bytes(&self) -> u64 {
+    pub const fn size_bytes(&self) -> ByteCount {
         self.size_bytes
     }
 
@@ -224,10 +259,12 @@ impl ModelManifest {
         &self.files
     }
 
-    /// Returns the total transfer size in bytes.
+    /// Returns the total transfer size.
     #[must_use]
-    pub fn total_bytes(&self) -> u64 {
-        self.files.iter().map(ModelFile::size_bytes).sum()
+    pub fn total_bytes(&self) -> ByteCount {
+        self.files
+            .iter()
+            .fold(ByteCount::ZERO, |total, file| total.plus(file.size_bytes()))
     }
 
     /// Reports whether the manifest offers an ONNX graph at all.
@@ -262,9 +299,18 @@ mod tests {
 
     #[test]
     fn quantization_labels_map_to_variants() {
-        assert_eq!(QuantizationVariant::from_label("model.q8.onnx"), Some(QuantizationVariant::Int8));
-        assert_eq!(QuantizationVariant::from_label("model.int4.onnx"), Some(QuantizationVariant::Int4));
-        assert_eq!(QuantizationVariant::from_label("encoder.fp16.onnx"), Some(QuantizationVariant::Fp16));
+        assert_eq!(
+            QuantizationVariant::from_label("model.q8.onnx"),
+            Some(QuantizationVariant::Int8)
+        );
+        assert_eq!(
+            QuantizationVariant::from_label("model.int4.onnx"),
+            Some(QuantizationVariant::Int4)
+        );
+        assert_eq!(
+            QuantizationVariant::from_label("encoder.fp16.onnx"),
+            Some(QuantizationVariant::Fp16)
+        );
         assert_eq!(QuantizationVariant::from_label("encoder.onnx"), None);
     }
 

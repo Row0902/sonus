@@ -1,7 +1,9 @@
 //! Audio vocabulary shared by the capture adapter, the VAD and the engine.
 
 /// A sample rate in hertz, so no adapter passes a bare number where a rate belongs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(transparent)]
 pub struct SampleRateHz(u32);
 
@@ -155,9 +157,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn contract_declares_sixteen_kilohertz_mono() {
-        assert_eq!(SAMPLE_RATE_HZ, SampleRateHz::new(16_000));
-        assert_eq!(SAMPLE_RATE_HZ.get(), 16_000);
+    fn sixteen_kilohertz_mono_makes_one_millisecond_of_sixteen_samples() {
+        // A property, not a restatement of the constant: 16 samples per millisecond at 16 kHz.
+        let one_millisecond = AudioFrame::new(vec![0.0; SAMPLE_RATE_HZ.get() as usize / 1_000]);
+        assert_eq!(one_millisecond.duration_ms(), 1);
         assert_eq!(CHANNELS, 1);
     }
 

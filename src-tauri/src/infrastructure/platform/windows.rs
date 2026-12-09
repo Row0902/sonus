@@ -3,15 +3,16 @@
 //! The probe answers what the machine is, once per session; it never re-reads the hardware to
 //! justify a later decision (`CONTRACT.md` §5).
 
-use windows::core::BSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
 };
 use windows::Win32::UI::Accessibility::{
-    UiaHostProviderFromHwnd, UiaRaiseNotificationEvent, NotificationKind_Other, NotificationKind,
-    NotificationProcessing, NotificationProcessing_ImportantMostRecent, NotificationProcessing_MostRecent,
+    NotificationKind, NotificationKind_Other, NotificationProcessing,
+    NotificationProcessing_ImportantMostRecent, NotificationProcessing_MostRecent,
+    UiaHostProviderFromHwnd, UiaRaiseNotificationEvent,
 };
+use windows::core::BSTR;
 
 use crate::domain::dictation::{Announcement, Urgency};
 use crate::domain::hardware::{
@@ -48,7 +49,8 @@ impl HardwareProbe for WindowsHardwareProbe {
         let readings = read_graphics_readings();
         let primary = pick_primary_adapter(&readings);
         let gpu_class = classify_graphics_adapter_from(primary);
-        let vram = vram_from_dedicated_bytes(primary.map_or(0, |adapter| adapter.dedicated_video_bytes));
+        let vram =
+            vram_from_dedicated_bytes(primary.map_or(0, |adapter| adapter.dedicated_video_bytes));
 
         Ok(HardwareProfile::new(
             physical,
@@ -94,8 +96,9 @@ fn read_processor_and_memory() -> Result<(PhysicalCores, LogicalCores, RamMb), P
     let logical = system.cpus().len();
     let total_bytes = system.total_memory();
 
-    let physical = u32::try_from(physical)
-        .map_err(|error| PortError::Hardware(format!("implausible physical core count: {error}")))?;
+    let physical = u32::try_from(physical).map_err(|error| {
+        PortError::Hardware(format!("implausible physical core count: {error}"))
+    })?;
     let logical = u32::try_from(logical)
         .map_err(|error| PortError::Hardware(format!("implausible logical core count: {error}")))?;
 
@@ -205,8 +208,9 @@ fn raise_uia_notification(raw_hwnd: isize, announcement: &Announcement) -> Resul
 
     // SAFETY: the handle is a live top-level window handle supplied by the caller at
     // construction, and the returned provider is owned by `provider` for the call below.
-    let provider = unsafe { UiaHostProviderFromHwnd(hwnd) }
-        .map_err(|error| PortError::Notification(format!("uia host provider unavailable: {error}")))?;
+    let provider = unsafe { UiaHostProviderFromHwnd(hwnd) }.map_err(|error| {
+        PortError::Notification(format!("uia host provider unavailable: {error}"))
+    })?;
 
     let kind: NotificationKind = NotificationKind_Other;
     let text = BSTR::from(announcement.message());
@@ -214,7 +218,13 @@ fn raise_uia_notification(raw_hwnd: isize, announcement: &Announcement) -> Resul
 
     // SAFETY: the provider outlives the call, and both BSTR arguments are alive for its duration.
     unsafe {
-        UiaRaiseNotificationEvent(&provider, kind, processing_for(announcement.urgency()), &text, &activity)
+        UiaRaiseNotificationEvent(
+            &provider,
+            kind,
+            processing_for(announcement.urgency()),
+            &text,
+            &activity,
+        )
     }
     .map_err(|error| PortError::Notification(format!("uia notification rejected: {error}")))
 }
@@ -261,13 +271,19 @@ mod tests {
     #[test]
     fn a_software_adapter_is_never_treated_as_a_graphics_device() {
         let software = adapter(8 * 1024 * MEBIBYTE, 0, true);
-        assert_eq!(classify_graphics_adapter_from(Some(&software)), GpuClass::None);
+        assert_eq!(
+            classify_graphics_adapter_from(Some(&software)),
+            GpuClass::None
+        );
     }
 
     #[test]
     fn dedicated_memory_marks_a_discrete_device() {
         let discrete = adapter(8 * 1024 * MEBIBYTE, 512 * MEBIBYTE, false);
-        assert_eq!(classify_graphics_adapter_from(Some(&discrete)), GpuClass::Dedicated);
+        assert_eq!(
+            classify_graphics_adapter_from(Some(&discrete)),
+            GpuClass::Dedicated
+        );
     }
 
     #[test]
@@ -294,7 +310,10 @@ mod tests {
             adapter(0, 4 * 1024 * MEBIBYTE, false),
         ];
         let primary = pick_primary_adapter(&readings);
-        assert_eq!(primary.map(|it| it.dedicated_video_bytes), Some(16 * 1024 * MEBIBYTE));
+        assert_eq!(
+            primary.map(|it| it.dedicated_video_bytes),
+            Some(16 * 1024 * MEBIBYTE)
+        );
     }
 
     #[test]
@@ -306,7 +325,13 @@ mod tests {
 
     #[test]
     fn an_assertive_announcement_asks_uia_to_interrupt() {
-        assert_eq!(processing_for(Urgency::Assertive), NotificationProcessing_ImportantMostRecent);
-        assert_eq!(processing_for(Urgency::Polite), NotificationProcessing_MostRecent);
+        assert_eq!(
+            processing_for(Urgency::Assertive),
+            NotificationProcessing_ImportantMostRecent
+        );
+        assert_eq!(
+            processing_for(Urgency::Polite),
+            NotificationProcessing_MostRecent
+        );
     }
 }

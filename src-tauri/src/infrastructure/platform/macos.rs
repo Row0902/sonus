@@ -17,7 +17,8 @@ pub struct MacosHardwareProbe;
 impl HardwareProbe for MacosHardwareProbe {
     async fn probe(&self) -> Result<HardwareProfile, PortError> {
         Err(PortError::Hardware(
-            "the macOS hardware probe is not implemented yet; read the Metal device next".to_owned(),
+            "the macOS hardware probe is not implemented yet; read the Metal device next"
+                .to_owned(),
         ))
     }
 }

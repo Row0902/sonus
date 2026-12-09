@@ -113,7 +113,10 @@ mod tests {
     #[test]
     fn contract_state_strings_are_exact() {
         assert_eq!(DictationState::Listening.announcement(), "Sonus escuchando");
-        assert_eq!(DictationState::Transcribing.announcement(), "Transcribiendo");
+        assert_eq!(
+            DictationState::Transcribing.announcement(),
+            "Transcribiendo"
+        );
         assert_eq!(DictationState::Inserted.announcement(), "Texto insertado");
     }
 
@@ -126,8 +129,14 @@ mod tests {
 
     #[test]
     fn errors_are_assertive_everything_else_is_polite() {
-        assert_eq!(Announcement::for_state(DictationState::Error).urgency(), Urgency::Assertive);
-        assert_eq!(Announcement::for_state(DictationState::Inserted).urgency(), Urgency::Polite);
+        assert_eq!(
+            Announcement::for_state(DictationState::Error).urgency(),
+            Urgency::Assertive
+        );
+        assert_eq!(
+            Announcement::for_state(DictationState::Inserted).urgency(),
+            Urgency::Polite
+        );
         assert_eq!(Urgency::Assertive.aria_live(), "assertive");
         assert_eq!(Urgency::Polite.aria_live(), "polite");
     }

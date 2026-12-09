@@ -109,7 +109,10 @@ fn rank_one(
     award_executability_points(manifest, &mut points, &mut reasons);
     record_machine_context(profile, free_ram, &mut reasons);
 
-    RankedModel::new(manifest.clone(), RealtimePriorityScore::new(points, reasons))
+    RankedModel::new(
+        manifest.clone(),
+        RealtimePriorityScore::new(points, reasons),
+    )
 }
 
 /// Rewards partial hypotheses, which is what makes the tail latency feel short.
@@ -187,7 +190,7 @@ fn record_machine_context(profile: &HardwareProfile, free_ram: RamMb, reasons: &
 mod tests {
     use super::*;
     use crate::domain::hardware::{ComputeBackend, LogicalCores, PhysicalCores, VramMb};
-    use crate::domain::model::{AsrArchitecture, ModelFile, RepoId};
+    use crate::domain::model::{AsrArchitecture, ByteCount, ModelFile, RepoId};
 
     fn machine(gpu: GpuClass, vram_mb: u32) -> HardwareProfile {
         HardwareProfile::new(
@@ -200,12 +203,19 @@ mod tests {
         )
     }
 
-    fn manifest(repo: &str, architecture: AsrArchitecture, quantization: QuantizationVariant) -> ModelManifest {
+    fn manifest(
+        repo: &str,
+        architecture: AsrArchitecture,
+        quantization: QuantizationVariant,
+    ) -> ModelManifest {
         ModelManifest::new(
             RepoId::parse(repo).expect("valid repository id"),
             architecture,
             quantization,
-            vec![ModelFile::new("encoder-model.int8.onnx".to_owned(), 1_024)],
+            vec![ModelFile::new(
+                "encoder-model.int8.onnx".to_owned(),
+                ByteCount::new(1_024),
+            )],
         )
     }
 
@@ -253,29 +263,52 @@ mod tests {
     fn streaming_outranks_batch_on_the_same_machine() {
         let profile = machine(GpuClass::Integrated, 512);
         let candidates = vec![
-            manifest("vendor/batch-model", AsrArchitecture::Batch, QuantizationVariant::Int8),
-            manifest("vendor/streaming-model", AsrArchitecture::Streaming, QuantizationVariant::Int8),
+            manifest(
+                "vendor/batch-model",
+                AsrArchitecture::Batch,
+                QuantizationVariant::Int8,
+            ),
+            manifest(
+                "vendor/streaming-model",
+                AsrArchitecture::Streaming,
+                QuantizationVariant::Int8,
+            ),
         ];
 
-        let ranked = select_lowest_latency_quantization_for(&profile, RamMb::new(16_384), &candidates);
+        let ranked =
+            select_lowest_latency_quantization_for(&profile, RamMb::new(16_384), &candidates);
 
         assert_eq!(ranked.len(), 2);
         assert_eq!(
-            ranked.first().map(|entry| entry.manifest().repo_id().as_str()),
+            ranked
+                .first()
+                .map(|entry| entry.manifest().repo_id().as_str()),
             Some("vendor/streaming-model")
         );
-        assert!(ranked.first().map(|entry| entry.score().points()) > ranked.get(1).map(|entry| entry.score().points()));
+        assert!(
+            ranked.first().map(|entry| entry.score().points())
+                > ranked.get(1).map(|entry| entry.score().points())
+        );
     }
 
     #[test]
     fn the_preferred_quantization_breaks_a_tie_between_equal_architectures() {
         let profile = machine(GpuClass::Integrated, 512);
         let candidates = vec![
-            manifest("vendor/model-int4", AsrArchitecture::Streaming, QuantizationVariant::Int4),
-            manifest("vendor/model-int8", AsrArchitecture::Streaming, QuantizationVariant::Int8),
+            manifest(
+                "vendor/model-int4",
+                AsrArchitecture::Streaming,
+                QuantizationVariant::Int4,
+            ),
+            manifest(
+                "vendor/model-int8",
+                AsrArchitecture::Streaming,
+                QuantizationVariant::Int8,
+            ),
         ];
 
-        let ranked = select_lowest_latency_quantization_for(&profile, RamMb::new(16_384), &candidates);
+        let ranked =
+            select_lowest_latency_quantization_for(&profile, RamMb::new(16_384), &candidates);
 
         assert_eq!(
             ranked.first().map(|entry| entry.manifest().quantization()),
@@ -286,12 +319,16 @@ mod tests {
     #[test]
     fn a_manifest_without_a_graph_is_ranked_last_and_says_why() {
         let profile = machine(GpuClass::Integrated, 512);
-        let runnable = manifest("vendor/runnable", AsrArchitecture::Streaming, QuantizationVariant::Int8);
+        let runnable = manifest(
+            "vendor/runnable",
+            AsrArchitecture::Streaming,
+            QuantizationVariant::Int8,
+        );
         let empty = ModelManifest::new(
             RepoId::parse("vendor/no-graph").expect("valid repository id"),
             AsrArchitecture::Streaming,
             QuantizationVariant::Int8,
-            vec![ModelFile::new("README.md".to_owned(), 10)],
+            vec![ModelFile::new("README.md".to_owned(), ByteCount::new(10))],
         );
 
         let ranked = select_lowest_latency_quantization_for(
@@ -301,25 +338,45 @@ mod tests {
         );
 
         assert_eq!(
-            ranked.get(1).map(|entry| entry.manifest().repo_id().as_str()),
+            ranked
+                .get(1)
+                .map(|entry| entry.manifest().repo_id().as_str()),
             Some("vendor/no-graph")
         );
-        let reasons = ranked.get(1).map(|entry| entry.score().reasons()).unwrap_or_default();
-        assert!(reasons.iter().any(|reason| reason.contains("no ONNX graph")));
+        let reasons = ranked
+            .get(1)
+            .map(|entry| entry.score().reasons())
+            .unwrap_or_default();
+        assert!(
+            reasons
+                .iter()
+                .any(|reason| reason.contains("no ONNX graph"))
+        );
     }
 
     #[test]
     fn equal_scores_break_on_the_repository_identifier() {
         let profile = machine(GpuClass::Integrated, 512);
         let candidates = vec![
-            manifest("vendor/zeta", AsrArchitecture::Streaming, QuantizationVariant::Int8),
-            manifest("vendor/alpha", AsrArchitecture::Streaming, QuantizationVariant::Int8),
+            manifest(
+                "vendor/zeta",
+                AsrArchitecture::Streaming,
+                QuantizationVariant::Int8,
+            ),
+            manifest(
+                "vendor/alpha",
+                AsrArchitecture::Streaming,
+                QuantizationVariant::Int8,
+            ),
         ];
 
-        let ranked = select_lowest_latency_quantization_for(&profile, RamMb::new(16_384), &candidates);
+        let ranked =
+            select_lowest_latency_quantization_for(&profile, RamMb::new(16_384), &candidates);
 
         assert_eq!(
-            ranked.first().map(|entry| entry.manifest().repo_id().as_str()),
+            ranked
+                .first()
+                .map(|entry| entry.manifest().repo_id().as_str()),
             Some("vendor/alpha")
         );
     }

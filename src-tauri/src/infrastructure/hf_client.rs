@@ -11,7 +11,7 @@ use futures_util::StreamExt as _;
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt as _;
 
-use crate::domain::model::{ModelFile, RepoId};
+use crate::domain::model::{ByteCount, ModelFile, RepoId};
 use crate::domain::ports::{DownloadRequest, ModelHub, PortError, ProgressReporter};
 
 /// The public Hugging Face endpoint.
@@ -72,10 +72,9 @@ impl ModelHub for HuggingFaceClient {
             .error_for_status()
             .map_err(|error| PortError::Hub(format!("{url} rejected the request: {error}")))?;
 
-        let body = response
-            .text()
-            .await
-            .map_err(|error| PortError::Hub(format!("cannot read the catalogue of {repo}: {error}")))?;
+        let body = response.text().await.map_err(|error| {
+            PortError::Hub(format!("cannot read the catalogue of {repo}: {error}"))
+        })?;
 
         files_from_catalogue(&body)
     }
@@ -87,7 +86,9 @@ impl ModelHub for HuggingFaceClient {
     ) -> Result<PathBuf, PortError> {
         tokio::fs::create_dir_all(&request.destination)
             .await
-            .map_err(|error| PortError::Hub(format!("cannot create the models directory: {error}")))?;
+            .map_err(|error| {
+                PortError::Hub(format!("cannot create the models directory: {error}"))
+            })?;
 
         for file in &request.files {
             self.transfer_one_file(request, file, progress).await?;
@@ -122,47 +123,44 @@ impl HuggingFaceClient {
             .error_for_status()
             .map_err(|error| PortError::Hub(format!("{url} rejected the download: {error}")))?;
 
-        let declared_total = response.content_length().unwrap_or(file.size_bytes());
-        let mut transferred = 0_u64;
+        let declared_total = response
+            .content_length()
+            .map_or(file.size_bytes(), ByteCount::new);
+        let mut transferred = ByteCount::ZERO;
         let mut partial = tokio::fs::File::create(&partial_path)
             .await
-            .map_err(|error| PartError::wrap(format!("cannot write {}: {error}", partial_path.display())))?;
+            .map_err(|error| {
+                PortError::Hub(format!("cannot write {}: {error}", partial_path.display()))
+            })?;
 
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk
                 .map_err(|error| PortError::Hub(format!("the transfer of {url} broke: {error}")))?;
-            partial
-                .write_all(&chunk)
-                .await
-                .map_err(|error| PartError::wrap(format!("cannot write {}: {error}", partial_path.display())))?;
-            transferred = transferred.saturating_add(chunk.len() as u64);
+            partial.write_all(&chunk).await.map_err(|error| {
+                PortError::Hub(format!("cannot write {}: {error}", partial_path.display()))
+            })?;
+            transferred = transferred.plus(ByteCount::new(chunk.len() as u64));
             progress.report(file.name(), transferred, declared_total);
         }
 
-        partial
-            .flush()
-            .await
-            .map_err(|error| PartError::wrap(format!("cannot flush {}: {error}", partial_path.display())))?;
+        partial.flush().await.map_err(|error| {
+            PortError::Hub(format!("cannot flush {}: {error}", partial_path.display()))
+        })?;
         drop(partial);
 
         verify_transfer_size(file.name(), transferred, declared_total)?;
 
         tokio::fs::rename(&partial_path, &final_path)
             .await
-            .map_err(|error| PartError::wrap(format!("cannot move {} into place: {error}", final_path.display())))?;
+            .map_err(|error| {
+                PortError::Hub(format!(
+                    "cannot move {} into place: {error}",
+                    final_path.display()
+                ))
+            })?;
 
         Ok(())
-    }
-}
-
-/// Builds a consistent error for the file-handling steps, which share one message shape.
-struct PartError;
-
-impl PartError {
-    /// Wraps a file-system failure as a hub failure.
-    fn wrap(message: String) -> PortError {
-        PortError::Hub(message)
     }
 }
 
@@ -185,7 +183,12 @@ fn files_from_catalogue(body: &str) -> Result<Vec<ModelFile>, PortError> {
         .siblings
         .into_iter()
         .filter(|sibling| !sibling.rfilename.is_empty())
-        .map(|sibling| ModelFile::new(sibling.rfilename, sibling.size.unwrap_or_default()))
+        .map(|sibling| {
+            ModelFile::new(
+                sibling.rfilename,
+                ByteCount::new(sibling.size.unwrap_or_default()),
+            )
+        })
         .collect())
 }
 
@@ -220,18 +223,24 @@ async fn create_parent_directory_for(path: &Path) -> Result<(), PortError> {
     };
     tokio::fs::create_dir_all(parent)
         .await
-        .map_err(|error| PartError::wrap(format!("cannot create {}: {error}", parent.display())))
+        .map_err(|error| PortError::Hub(format!("cannot create {}: {error}", parent.display())))
 }
 
 /// Refuses a transfer whose byte count does not match what the catalogue declared.
 ///
 /// A server that declares nothing is trusted at face value, because some files report no size.
-fn verify_transfer_size(file_name: &str, transferred: u64, declared_total: u64) -> Result<(), PortError> {
-    if declared_total == 0 || transferred == declared_total {
+fn verify_transfer_size(
+    file_name: &str,
+    transferred: ByteCount,
+    declared_total: ByteCount,
+) -> Result<(), PortError> {
+    if declared_total.is_zero() || transferred == declared_total {
         return Ok(());
     }
     Err(PortError::Hub(format!(
-        "{file_name} arrived incomplete: {transferred} of {declared_total} bytes"
+        "{file_name} arrived incomplete: {} of {} bytes",
+        transferred.get(),
+        declared_total.get()
     )))
 }
 
@@ -290,7 +299,7 @@ mod tests {
 
         assert_eq!(files.len(), 3);
         assert_eq!(files[1].name(), "encoder-model.int8.onnx");
-        assert_eq!(files[1].size_bytes(), 652184014);
+        assert_eq!(files[1].size_bytes().get(), 652184014);
         assert!(files[1].is_onnx());
         assert!(!files[2].is_onnx());
     }
@@ -300,7 +309,7 @@ mod tests {
         let body = r#"{"siblings": [{"rfilename": "config.json"}]}"#;
         let files = files_from_catalogue(body).expect("a missing size is not an error");
         assert_eq!(files.len(), 1);
-        assert_eq!(files[0].size_bytes(), 0);
+        assert!(files[0].size_bytes().is_zero());
     }
 
     #[test]
@@ -315,7 +324,8 @@ mod tests {
     #[test]
     fn a_nested_repository_path_stays_inside_the_models_directory() {
         let destination = Path::new("models/parakeet");
-        let resolved = safe_destination_for(destination, "onnx/encoder.onnx").expect("a nested path is allowed");
+        let resolved = safe_destination_for(destination, "onnx/encoder.onnx")
+            .expect("a nested path is allowed");
         assert_eq!(resolved, Path::new("models/parakeet/onnx/encoder.onnx"));
     }
 
@@ -327,9 +337,9 @@ mod tests {
 
     #[test]
     fn an_incomplete_transfer_is_refused() {
-        assert!(verify_transfer_size("vocab.txt", 10, 10).is_ok());
-        assert!(verify_transfer_size("vocab.txt", 0, 0).is_ok());
-        let error = verify_transfer_size("vocab.txt", 9, 10);
-        assert!(error.is_err());
+        let ten = ByteCount::new(10);
+        assert!(verify_transfer_size("vocab.txt", ten, ten).is_ok());
+        assert!(verify_transfer_size("vocab.txt", ByteCount::ZERO, ByteCount::ZERO).is_ok());
+        assert!(verify_transfer_size("vocab.txt", ByteCount::new(9), ten).is_err());
     }
 }
