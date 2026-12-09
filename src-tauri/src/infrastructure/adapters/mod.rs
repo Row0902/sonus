@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use crate::domain::audio::{AudioFrame, TranscriptionEvent};
 use crate::domain::hardware::HardwareProfile;
-use crate::domain::model::ModelManifest;
+use crate::domain::model::RepoId;
 use crate::domain::ports::{AsrEngine, PortError};
 
 /// An engine that is honest about not being an engine.
@@ -25,7 +25,7 @@ pub struct NoModelEngine;
 
 #[async_trait::async_trait]
 impl AsrEngine for NoModelEngine {
-    async fn load(&mut self, _manifest: &ModelManifest) -> Result<(), PortError> {
+    async fn load(&mut self, _repo: &RepoId) -> Result<(), PortError> {
         Err(PortError::Engine(
             "no inference backend is wired into this build".to_owned(),
         ))

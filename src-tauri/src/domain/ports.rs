@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::domain::audio::{AudioFrame, TranscriptionEvent};
 use crate::domain::dictation::Announcement;
 use crate::domain::hardware::HardwareProfile;
-use crate::domain::model::{ByteCount, ModelFile, ModelManifest, RepoId};
+use crate::domain::model::{ByteCount, ModelFile, RepoId};
 
 /// The single error type crossing a port boundary.
 ///
@@ -147,12 +147,15 @@ pub trait PlatformNotifier: Send + Sync {
 /// Runs speech recognition for one loaded model.
 #[async_trait::async_trait]
 pub trait AsrEngine: Send + Sync {
-    /// Loads the sessions a manifest needs.
+    /// Loads the sessions for one repository.
+    ///
+    /// The manifest is not passed: the adapter resolves the repository's own directory, so the
+    /// caller cannot describe a model that is not on disk.
     ///
     /// # Errors
     ///
     /// Returns [`PortError::Engine`] when the graph or its vocabulary cannot be loaded.
-    async fn load(&mut self, manifest: &ModelManifest) -> Result<(), PortError>;
+    async fn load(&mut self, repo: &RepoId) -> Result<(), PortError>;
 
     /// Feeds one frame and returns a hypothesis when the model emits one.
     ///
@@ -185,6 +188,16 @@ pub trait AsrEngine: Send + Sync {
     fn is_loaded(&self) -> bool;
 }
 
+/// Resolves the directory a repository occupies under the models root.
+///
+/// The layout is `models/<owner>/<name>`, two plain segments, so an installed directory maps back to
+/// exactly one repository id; a flattened `owner-name` cannot be reversed when either segment
+/// contains a hyphen. The id is validated when parsed, so neither join can escape the root.
+#[must_use]
+pub fn model_directory_for(models_root: &Path, repo: &RepoId) -> PathBuf {
+    models_root.join(repo.owner()).join(repo.name())
+}
+
 /// Returns the models directory inside the application data directory.
 ///
 /// Kept as a free function because both the hub and the runtime need it and neither owns it.
@@ -196,6 +209,29 @@ pub fn models_directory(app_data: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_directory_has_its_owner_and_name_as_segments() {
+        let repo = RepoId::parse("owner-a/model-b").expect("valid id");
+        let directory = model_directory_for(Path::new("models"), &repo);
+        assert_eq!(
+            directory,
+            Path::new("models").join("owner-a").join("model-b")
+        );
+    }
+
+    #[test]
+    fn two_owners_with_the_same_model_name_do_not_collide() {
+        let first = model_directory_for(
+            Path::new("models"),
+            &RepoId::parse("owner-a/parakeet").expect("valid id"),
+        );
+        let second = model_directory_for(
+            Path::new("models"),
+            &RepoId::parse("owner-b/parakeet").expect("valid id"),
+        );
+        assert_ne!(first, second);
+    }
 
     #[test]
     fn models_live_under_the_application_data_directory() {

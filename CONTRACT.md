@@ -122,6 +122,18 @@ Payloads are serialized with `#[serde(rename_all = "camelCase")]`. Event names u
 | `dictation://state` | `{ state, message }` where `state ∈ {idle, listening, transcribing, inserted, error}` | HUD live region |
 | `dictation://level` | `{ rms: 0.0..=1.0 }`, throttled | HUD meter only |
 | `dictation://transcript` | `{ text, isFinal }` | HUD partial line |
+
+The interface talks to the backend through four commands, and each one is thin: validate, call one port,
+translate the failure. A command never inspects the filesystem layout on its own; `model_directory_for`
+in `domain/ports.rs` is the single answer to where a repository lives, so `models/<owner>/<name>` maps back
+to exactly one id and a listing cannot invent a model.
+
+| Command | Purpose | Failure it reports |
+| :--- | :--- | :--- |
+| `inspect_repository(repo)` | List the catalogue and what a download would cost | Unknown, private or unreachable repository |
+| `download_model(repo)` | Fetch the needed files into the models directory, emitting progress | Transfer or move failure |
+| `installed_models()` | List what is present on disk | Never: a missing directory lists as empty |
+| `activate_model(repo)` | Ask the dictation thread to load an installed repository | Repository not on disk or malformed id |
 | `models://download-progress` | `{ repoId, file, bytesDone, bytesTotal }` | Model manager, live region |
 | `models://catalogue` | `{ repoId, variants }` | Model manager |
 | `hardware://profile` | `{ cpuPhysical, cpuLogical, ramTotalMb, gpuClass, vramMb, backend }` | Settings view |

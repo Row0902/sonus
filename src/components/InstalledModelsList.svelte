@@ -1,63 +1,39 @@
 <script lang="ts">
-  import { models } from "../state.svelte";
-  import type { ModelAvailability } from "../ipc";
-
-  function badgeLabel(availability: ModelAvailability): string {
-    switch (availability) {
-      case "active":
-        return "Activo";
-      case "installed":
-        return "Instalado";
-      case "available":
-        return "Disponible";
-    }
-  }
-
-  function actionLabel(availability: ModelAvailability, sizeMb: number): string {
-    switch (availability) {
-      case "active":
-        return "Predeterminado";
-      case "installed":
-        return "Usar";
-      case "available":
-        return `Descargar ${sizeMb} MB`;
-    }
-  }
+  import { activateModel, inventory, loaded } from "../state.svelte";
 </script>
 
 <div>
-  {#if models.usingPreview}
-    <p class="metric-detail">
-      <span class="badge badge--preview">Ejemplo</span>
-      Inventario de muestra
-    </p>
-  {/if}
+  <h3 class="field-label" id="instalados">Instalados</h3>
 
-  {#if models.entries.length === 0}
-    <p>Sin modelos instalados</p>
+  {#if inventory.entries.length === 0}
+    <p aria-labelledby="instalados">Sin modelos instalados</p>
   {:else}
-    <ul class="model-list" aria-label="Modelos">
-      {#each models.entries as entry (entry.id)}
-        <li class="model-row {entry.availability === 'active' ? 'model-row--active' : ''}">
+    <ul class="model-list" aria-labelledby="instalados">
+      {#each inventory.entries as entry (entry.repoId)}
+        {@const isLoaded = loaded.repoId === entry.repoId}
+        <li class="model-row {isLoaded ? 'model-row--active' : ''}">
           <div>
             <p class="model-name">
-              <span class="badge badge--{entry.availability}">{badgeLabel(entry.availability)}</span>
-              {entry.name}
+              <span class="badge {isLoaded ? 'badge--active' : 'badge--installed'}">
+                {isLoaded ? "Activo" : "Instalado"}
+              </span>
+              {entry.repoId}
             </p>
-            <p class="model-meta">{entry.quantization} · {entry.sizeMb} MB · {entry.traits.join(" · ")}</p>
+            <p class="model-meta">
+              {entry.sizeMb} MB · {entry.hasOnnx ? "ONNX" : "sin grafo ONNX"}
+            </p>
           </div>
 
           <button
-            class={entry.availability === "active" ? "btn btn--primary" : "btn"}
+            class={isLoaded ? "btn btn--primary" : "btn"}
             type="button"
-            disabled
-            aria-describedby="acciones-pendientes"
+            disabled={isLoaded || !entry.hasOnnx}
+            onclick={() => activateModel(entry.repoId)}
           >
-            {actionLabel(entry.availability, entry.sizeMb)}
+            {isLoaded ? "Cargado" : "Activar"}
           </button>
         </li>
       {/each}
     </ul>
-    <p class="metric-detail" id="acciones-pendientes">Acciones: pendientes de IPC</p>
   {/if}
 </div>

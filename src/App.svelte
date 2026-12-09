@@ -6,9 +6,10 @@
   import SettingsView from "./views/SettingsView.svelte";
   import StateView from "./views/StateView.svelte";
   import { ROUTES, currentLabel, goTo, router, startRouter } from "./router.svelte";
-  import { hardware, loadPreviewCatalogueWhenAvailable } from "./state.svelte";
+  import { hardware, refreshInventory } from "./state.svelte";
 
-  loadPreviewCatalogueWhenAvailable();
+  // The inventory comes from the backend; there is no sample data to fall back on.
+  void refreshInventory();
 
   const backend = $derived(hardware.profile?.backend ?? "detectando");
   const announcement = $derived(`Vista: ${currentLabel()}`);

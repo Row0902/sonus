@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 use crate::application::dictation_usecase::{DictationObserver, DictationUseCase};
 use crate::domain::dictation::DictationState;
 use crate::domain::hardware::HardwareProfile;
+use crate::domain::model::RepoId;
 use crate::domain::ports::{AsrEngine, PlatformNotifier};
 use crate::infrastructure::adapters::active_engine;
 use crate::infrastructure::cpal_mic::CpalMicrophone;
@@ -24,8 +25,8 @@ use crate::infrastructure::enigo_clipboard::ClipboardInjector;
 /// How often a level frame may reach the interface, in milliseconds.
 pub const LEVEL_EMIT_INTERVAL_MS: u64 = 33;
 
-/// What the shortcut asks the dictation thread to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the shortcut, or the interface, asks the dictation thread to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DictationCommand {
     /// Open the microphone.
     Begin,
@@ -33,6 +34,8 @@ pub enum DictationCommand {
     Finish,
     /// Close the microphone and discard.
     Cancel,
+    /// Load a model into the engine.
+    Load(RepoId),
     /// Stop the thread.
     Shutdown,
 }
@@ -130,6 +133,11 @@ impl DictationHandle {
         self.send(DictationCommand::Cancel);
     }
 
+    /// Asks the dictation thread to load a model.
+    pub fn load(&self, repo: RepoId) {
+        self.send(DictationCommand::Load(repo));
+    }
+
     /// Stops the dictation thread.
     pub fn shutdown(&self) {
         self.send(DictationCommand::Shutdown);
@@ -138,7 +146,7 @@ impl DictationHandle {
     /// Sends one command, reporting a dead thread instead of panicking on it.
     fn send(&self, command: DictationCommand) {
         if self.sender.send(command).is_err() {
-            tracing::warn!(?command, "the dictation thread is gone");
+            tracing::warn!("the dictation thread is gone");
         }
     }
 }
@@ -219,6 +227,10 @@ fn run_dictation_thread(
                     tracing::warn!(%error, "the microphone did not close cleanly");
                 }
             }
+            DictationCommand::Load(repo) => match runtime.block_on(session.load_model(repo)) {
+                Ok(()) => tracing::info!("a model is loaded and ready"),
+                Err(error) => tracing::warn!(%error, "the model could not be loaded"),
+            },
             DictationCommand::Shutdown => break,
         }
     }

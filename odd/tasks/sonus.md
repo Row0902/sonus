@@ -350,3 +350,22 @@ limpio, `npm run build` OK, `scripts/contract-check.sh` PASA.
 Pendiente para activar transcripción real: (a) decidir si `asr-onnx` pasa a default y cómo se distribuye
 `onnxruntime.dll` en el bundle; (b) descargar un modelo real (`istupakov/parakeet-tdt-0.6b-v2-onnx`) y cargarlo
 desde `models/`; (c) comandos IPC de modelos para que el gestor deje de estar deshabilitado.
+
+L17 (Fase 5, comandos IPC de modelos): `src/commands/mod.rs` con cuatro comandos — `inspect_repository`,
+`download_model`, `installed_models`, `activate_model` — registrados en `invoke_handler` y respaldados por
+`ModelCommands` como estado de Tauri. El progreso de descarga sale por `models://download-progress` con un
+`ProgressReporter` que emite eventos, y las decisiones con lógica viven en funciones puras con test:
+`is_repository_metadata` (no descargar README, LICENSE, imágenes ni dotfiles), `downloadable_files`,
+`infer_quantization_from` (gana la variante más pequeña cuando el repo ofrece varias), `repo_id_from_directory`
+y `installed_models_under` (probada con un directorio temporal real).
+Cambios de diseño que los comandos exigieron: `AsrEngine::load` recibe `&RepoId` en vez de un `ModelManifest`
+(el adaptador resuelve su propio directorio, así el llamador no puede describir un modelo que no está en
+disco); `model_directory_for` se movió al dominio y ahora produce `models/<owner>/<name>`, porque el esquema
+plano `owner-name` no se puede invertir cuando algún segmento contiene guion; `RepoId` expone `owner()` y
+`name()`; `DictationCommand` dejó de ser `Copy` al llevar `Load(RepoId)` y el hilo ejecuta la carga.
+Frontend: entrada de repositorio editable, inspección real, descarga con progreso, inventario desde el backend
+y botón Activar que pide la carga al hilo; se eliminó el catálogo de ejemplo `src/fixtures/preview-catalogue.ts`
+porque ya no hace falta fingir datos.
+Evidencia: 94 pruebas verdes (12 nuevas), `cargo clippy --all-targets -- -D warnings` sin lints,
+`cargo fmt --check` limpio, `svelte-check` 0 errores y 0 avisos, `npm run build` OK,
+`scripts/contract-check.sh` PASA.

@@ -9,6 +9,7 @@
 )]
 
 pub mod application;
+pub mod commands;
 pub mod dictation_runtime;
 pub mod domain;
 pub mod infrastructure;
@@ -18,6 +19,7 @@ use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
 
 use std::sync::OnceLock;
 
+use crate::commands::ModelCommands;
 use crate::dictation_runtime::{DictationHandle, command_for_state, spawn};
 use crate::domain::dictation::DictationState;
 use crate::domain::hardware::HardwareProfile;
@@ -46,6 +48,12 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            commands::inspect_repository,
+            commands::download_model,
+            commands::installed_models,
+            commands::activate_model,
+        ])
         .setup(|app| {
             // The HUD starts hidden and follows every later state change.
             let hud = HudWindow::new(app.handle().clone(), HudPolicy::hides_at_rest());
@@ -81,6 +89,10 @@ pub fn run() {
                     tracing::warn!(%error, "no application data directory; models stay unloaded");
                     std::path::PathBuf::from("models")
                 });
+            app.manage(
+                ModelCommands::new(models_root.clone())
+                    .map_err(|error| format!("the model commands are unavailable: {error}"))?,
+            );
             app.manage(spawn(
                 app.handle().clone(),
                 notifier,
@@ -101,7 +113,8 @@ pub fn run() {
                             crate::dictation_runtime::DictationCommand::Cancel => {
                                 dictation.cancel()
                             }
-                            crate::dictation_runtime::DictationCommand::Shutdown => {}
+                            crate::dictation_runtime::DictationCommand::Shutdown
+                            | crate::dictation_runtime::DictationCommand::Load(_) => {}
                         }
                     }
                 },

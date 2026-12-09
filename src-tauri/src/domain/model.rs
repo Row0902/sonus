@@ -37,6 +37,22 @@ impl RepoId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Returns the owner segment, before the slash.
+    #[must_use]
+    pub fn owner(&self) -> &str {
+        self.0
+            .split_once('/')
+            .map_or(self.0.as_str(), |(owner, _)| owner)
+    }
+
+    /// Returns the repository segment, after the slash.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.0
+            .split_once('/')
+            .map_or(self.0.as_str(), |(_, name)| name)
+    }
 }
 
 impl fmt::Display for RepoId {
@@ -295,6 +311,13 @@ mod tests {
             repo.map(|value| value.to_string()).as_deref(),
             Ok("istupakov/parakeet-tdt-0.6b-v2-onnx")
         );
+    }
+
+    #[test]
+    fn a_repository_exposes_its_two_segments() {
+        let repo = RepoId::parse("istupakov/parakeet-tdt-0.6b-v2-onnx").expect("valid id");
+        assert_eq!(repo.owner(), "istupakov");
+        assert_eq!(repo.name(), "parakeet-tdt-0.6b-v2-onnx");
     }
 
     #[test]

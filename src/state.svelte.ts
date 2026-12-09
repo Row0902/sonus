@@ -1,13 +1,14 @@
-// Reactive state shared by both windows, written only by backend events.
+// Reactive state shared by both windows, written by backend events and commands.
 // Svelte 5 runes live in `.svelte.ts` so the compiler treats these exports as reactive.
 import { emit, listen } from "@tauri-apps/api/event";
-import { PREVIEW_CATALOGUE } from "./fixtures/preview-catalogue";
+import { invoke } from "@tauri-apps/api/core";
 import type {
   DictationLevelPayload,
   DictationState,
   DownloadProgressPayload,
   HardwareProfilePayload,
-  ModelEntry,
+  InstalledModel,
+  RepositoryInspection,
   TranscriptPayload,
 } from "./ipc";
 
@@ -37,10 +38,18 @@ export const hardware = $state<{ profile: HardwareProfilePayload | null }>({
 
 export const downloads = $state<{ entries: DownloadEntry[] }>({ entries: [] });
 
-export const models = $state<{ entries: ModelEntry[]; usingPreview: boolean }>({
-  entries: [],
-  usingPreview: false,
-});
+/** Models present on disk, as the backend reports them. */
+export const inventory = $state<{ entries: InstalledModel[] }>({ entries: [] });
+
+/** Result of the last inspection, or the failure that replaced it. */
+export const inspection = $state<{
+  value: RepositoryInspection | null;
+  busy: boolean;
+  error: string;
+}>({ value: null, busy: false, error: "" });
+
+/** Repository the engine was asked to load, which is the only one that can be called active. */
+export const loaded = $state<{ repoId: string | null }>({ repoId: null });
 
 export const behaviour = $state({
   restoreClipboard: true,
@@ -49,18 +58,53 @@ export const behaviour = $state({
   hideHudWhenIdle: true,
 });
 
-/** Shows labelled sample entries while no backend catalogue exists, in development only. */
-export function loadPreviewCatalogueWhenAvailable(): void {
-  if (models.entries.length > 0 || !import.meta.env.DEV) {
-    return;
+/** Reads the installed models from the backend. */
+export async function refreshInventory(): Promise<void> {
+  try {
+    inventory.entries = await invoke<InstalledModel[]>("installed_models");
+  } catch (error) {
+    inventory.entries = [];
+    console.error("the inventory could not be read", error);
   }
-  models.entries = [...PREVIEW_CATALOGUE];
-  models.usingPreview = true;
 }
 
-/** Returns the entry currently marked active, if any. */
-export function activeModel(): ModelEntry | null {
-  return models.entries.find((entry) => entry.availability === "active") ?? null;
+/** Asks the backend for one repository's catalogue. */
+export async function inspectRepository(repo: string): Promise<void> {
+  inspection.busy = true;
+  inspection.error = "";
+  try {
+    inspection.value = await invoke<RepositoryInspection>("inspect_repository", { repo });
+  } catch (error) {
+    inspection.value = null;
+    inspection.error = String(error);
+  } finally {
+    inspection.busy = false;
+  }
+}
+
+/** Downloads a repository and refreshes the inventory afterwards. */
+export async function downloadRepository(repo: string): Promise<void> {
+  inspection.busy = true;
+  inspection.error = "";
+  try {
+    await invoke<number>("download_model", { repo });
+    await refreshInventory();
+  } catch (error) {
+    inspection.error = String(error);
+  } finally {
+    inspection.busy = false;
+  }
+}
+
+/** Asks the dictation thread to load an installed model. */
+export async function activateModel(repo: string): Promise<void> {
+  inspection.error = "";
+  try {
+    await invoke("activate_model", { repo });
+    loaded.repoId = repo;
+  } catch (error) {
+    inspection.error = String(error);
+  }
 }
 
 /** Subscribes both windows to the backend events; the returned function detaches them. */

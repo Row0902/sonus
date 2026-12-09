@@ -10,8 +10,8 @@ use parakeet_rs::{ExecutionConfig, ExecutionProvider, Parakeet, TimestampMode, T
 
 use crate::domain::audio::{AudioFrame, SAMPLE_RATE_HZ, Transcript, TranscriptionEvent};
 use crate::domain::hardware::{ComputeBackend, HardwareProfile, PhysicalCoreBudget};
-use crate::domain::model::{ModelManifest, RepoId};
-use crate::domain::ports::{AsrEngine, PortError};
+use crate::domain::model::RepoId;
+use crate::domain::ports::{AsrEngine, PortError, model_directory_for};
 
 /// Recognizes speech with a local ONNX checkpoint.
 pub struct ParakeetEngine {
@@ -73,19 +73,10 @@ fn provider_for(backend: ComputeBackend) -> ExecutionProvider {
     }
 }
 
-/// Resolves the directory a downloaded repository occupies under the models root.
-///
-/// The repository id is validated when it is parsed, so this join cannot escape the models
-/// directory; the owner segment keeps two repositories with the same name apart.
-#[must_use]
-pub fn model_directory_for(models_root: &Path, repo: &RepoId) -> PathBuf {
-    models_root.join(repo.as_str().replace('/', "-"))
-}
-
 #[async_trait::async_trait]
 impl AsrEngine for ParakeetEngine {
-    async fn load(&mut self, manifest: &ModelManifest) -> Result<(), PortError> {
-        let directory = model_directory_for(&self.models_root, manifest.repo_id());
+    async fn load(&mut self, repo: &RepoId) -> Result<(), PortError> {
+        let directory = model_directory_for(&self.models_root, repo);
         let config = self.execution_config();
 
         let transcriber = tauri_blocking(move || {
@@ -170,23 +161,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn repo(raw: &str) -> RepoId {
-        RepoId::parse(raw).expect("valid repository id")
-    }
-
-    #[test]
-    fn a_repository_gets_its_own_directory_inside_the_models_root() {
-        let directory = model_directory_for(Path::new("models"), &repo("istupakov/parakeet-v3"));
-        assert_eq!(directory, Path::new("models").join("istupakov-parakeet-v3"));
-    }
-
-    #[test]
-    fn two_owners_with_the_same_model_name_do_not_collide() {
-        let first = model_directory_for(Path::new("models"), &repo("owner-a/parakeet"));
-        let second = model_directory_for(Path::new("models"), &repo("owner-b/parakeet"));
-        assert_ne!(first, second);
-    }
 
     #[test]
     fn every_backend_maps_to_a_provider() {

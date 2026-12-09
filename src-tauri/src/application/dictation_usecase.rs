@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 
 use crate::domain::audio::{AudioFrame, Transcript};
 use crate::domain::dictation::{Announcement, DictationState};
+use crate::domain::model::RepoId;
 use crate::domain::ports::{AsrEngine, AudioCapture, PlatformNotifier, PortError, TextInjector};
 
 /// Receives what the flow wants announced and shown.
@@ -66,6 +67,16 @@ impl DictationUseCase {
     #[must_use]
     pub fn buffered_frames(&self) -> usize {
         self.frames.lock().map(|frames| frames.len()).unwrap_or(0)
+    }
+
+    /// Loads a model into the engine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Engine`] when the repository is not on disk or cannot be loaded.
+    pub async fn load_model(&mut self, repo: RepoId) -> Result<(), PortError> {
+        let mut engine = self.engine.lock().await;
+        engine.load(&repo).await
     }
 
     /// Opens the microphone and starts collecting frames.
@@ -195,7 +206,7 @@ impl DictationUseCase {
 mod tests {
     use super::*;
     use crate::domain::audio::TranscriptionEvent;
-    use crate::domain::model::ModelManifest;
+    use crate::domain::model::RepoId;
     use crate::domain::ports::FrameSink;
 
     /// A capture device that hands the sink back, so a test can feed frames itself.
@@ -231,7 +242,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl AsrEngine for StubEngine {
-        async fn load(&mut self, _manifest: &ModelManifest) -> Result<(), PortError> {
+        async fn load(&mut self, _repo: &RepoId) -> Result<(), PortError> {
             Ok(())
         }
 

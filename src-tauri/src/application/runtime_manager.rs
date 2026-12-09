@@ -119,7 +119,7 @@ impl<E: AsrEngine> ResidentEngine<E> {
 mod tests {
     use super::*;
     use crate::domain::audio::{AudioFrame, Transcript, TranscriptionEvent};
-    use crate::domain::model::ModelManifest;
+    use crate::domain::model::RepoId;
 
     /// An engine that records what the caller asked it to do.
     #[derive(Default)]
@@ -130,7 +130,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl AsrEngine for RecordingEngine {
-        async fn load(&mut self, _manifest: &ModelManifest) -> Result<(), PortError> {
+        async fn load(&mut self, _repo: &RepoId) -> Result<(), PortError> {
             self.loaded = true;
             Ok(())
         }

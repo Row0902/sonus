@@ -39,16 +39,25 @@ export interface AsrPriorityPayload {
   reasons: string[];
 }
 
-/** Where a catalogue entry stands in the local inventory. */
-export type ModelAvailability = "active" | "installed" | "available";
-
-/** One line of the model manager list. */
-export interface ModelEntry {
-  readonly id: string;
+/** One file offered by a repository. */
+export interface RepositoryFile {
   readonly name: string;
+  readonly sizeBytes: number;
+  readonly needed: boolean;
+}
+
+/** What `inspect_repository` answers. */
+export interface RepositoryInspection {
   readonly repoId: string;
+  readonly architecture: string;
   readonly quantization: string;
+  readonly files: readonly RepositoryFile[];
+  readonly downloadBytes: number;
+}
+
+/** What `installed_models` answers. */
+export interface InstalledModel {
+  readonly repoId: string;
   readonly sizeMb: number;
-  readonly traits: readonly string[];
-  readonly availability: ModelAvailability;
+  readonly hasOnnx: boolean;
 }
