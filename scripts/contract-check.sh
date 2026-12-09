@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Contract checker for Sonus. Fails the build when a clause of CONTRACT.md is broken.
-# Checked clauses: L1 (layer isolation), L5 (HUD is not focusable).
+# Checked clauses: L1 (layer isolation), L5 (HUD is not focusable), L16 (declarative naming).
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -32,6 +32,16 @@ if [ ${#core_dirs[@]} -gt 0 ]; then
     if grep -rn 'cfg(target_os' "${core_dirs[@]}" >/tmp/sonus-cfg.out 2>/dev/null; then
         fail "L1: cfg(target_os) inside a core layer"
         cat /tmp/sonus-cfg.out >&2
+    fi
+
+    # L16: a core function is named for the intent it answers, not the step it performs.
+    if grep -rnE 'fn[[:space:]]+(process|handle|do)_[a-z_]' "${core_dirs[@]}" >/tmp/sonus-name.out 2>/dev/null; then
+        fail "L16: mechanical verb prefix in a core function name"
+        cat /tmp/sonus-name.out >&2
+    fi
+    if grep -rnE 'fn[[:space:]]+[a-z0-9_]*(helper|util|misc)[a-z0-9_]*' "${core_dirs[@]}" >/tmp/sonus-name2.out 2>/dev/null; then
+        fail "L16: vague identifier in a core function name"
+        cat /tmp/sonus-name2.out >&2
     fi
 fi
 
