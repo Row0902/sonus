@@ -1,11 +1,13 @@
 // Reactive state shared by both windows, written only by backend events.
 // Svelte 5 runes live in `.svelte.ts` so the compiler treats these exports as reactive.
 import { emit, listen } from "@tauri-apps/api/event";
+import { PREVIEW_CATALOGUE } from "./fixtures/preview-catalogue";
 import type {
   DictationLevelPayload,
   DictationState,
   DownloadProgressPayload,
   HardwareProfilePayload,
+  ModelEntry,
 } from "./ipc";
 
 export interface DownloadEntry {
@@ -27,6 +29,32 @@ export const hardware = $state<{ profile: HardwareProfilePayload | null }>({
 });
 
 export const downloads = $state<{ entries: DownloadEntry[] }>({ entries: [] });
+
+export const models = $state<{ entries: ModelEntry[]; usingPreview: boolean }>({
+  entries: [],
+  usingPreview: false,
+});
+
+export const behaviour = $state({
+  restoreClipboard: true,
+  autoEnter: true,
+  cueTones: true,
+  hideHudWhenIdle: true,
+});
+
+/** Shows labelled sample entries while no backend catalogue exists, in development only. */
+export function loadPreviewCatalogueWhenAvailable(): void {
+  if (models.entries.length > 0 || !import.meta.env.DEV) {
+    return;
+  }
+  models.entries = [...PREVIEW_CATALOGUE];
+  models.usingPreview = true;
+}
+
+/** Returns the entry currently marked active, if any. */
+export function activeModel(): ModelEntry | null {
+  return models.entries.find((entry) => entry.availability === "active") ?? null;
+}
 
 /** Subscribes both windows to the backend events; the returned function detaches them. */
 export async function beginStateStream(): Promise<() => void> {

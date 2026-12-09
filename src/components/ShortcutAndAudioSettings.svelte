@@ -1,24 +1,46 @@
-<section id="ajustes" aria-labelledby="titulo-ajustes">
-  <h2 id="titulo-ajustes">Ajustes de atajo y audio</h2>
+<script lang="ts">
+  import { behaviour } from "../state.svelte";
+</script>
 
-  <form aria-describedby="ajustes-pendiente">
+<section class="panel" id="ajustes" tabindex="-1" aria-labelledby="titulo-ajustes">
+  <h2 class="panel-title" id="titulo-ajustes">Configuración Global</h2>
+
+  <form aria-describedby="ajustes-pendientes">
     <fieldset>
-      <legend>Atajo de dictado</legend>
-      <label for="shortcut">Combinación de teclas</label>
-      <input id="shortcut" name="shortcut" type="text" value="Ctrl+Shift+Space" readonly />
+      <legend class="field-label">Atajo de dictado</legend>
+      <label class="sr-only" for="shortcut">Combinación de teclas</label>
+      <input
+        id="shortcut"
+        class="repo-input"
+        name="shortcut"
+        type="text"
+        value="Ctrl+Shift+Space"
+        readonly
+      />
     </fieldset>
 
     <fieldset>
-      <legend>Retroalimentación sonora</legend>
-      <input id="cue-tones" name="cue-tones" type="checkbox" checked />
-      <label for="cue-tones">Pitidos sutiles al iniciar y detener la captura</label>
+      <legend class="field-label">Modo de dictado</legend>
+      <label class="toggle-row">
+        <input type="radio" name="mode" value="push-to-talk" checked />
+        Mantener para hablar (Push-to-Talk)
+      </label>
+      <label class="toggle-row">
+        <input type="radio" name="mode" value="toggle" disabled />
+        Alternar (Toggle) — se habilita con el atajo global
+      </label>
     </fieldset>
 
     <fieldset>
-      <legend>Ciclo de vida del modelo</legend>
-      <label for="idle-minutes">Minutos de inactividad antes de descargar el modelo</label>
+      <legend class="field-label">Retroalimentación y ciclo de vida</legend>
+      <label class="toggle-row">
+        <input type="checkbox" bind:checked={behaviour.cueTones} />
+        Pitidos sutiles al iniciar y detener la captura
+      </label>
+      <label class="toggle-row" for="idle-minutes">Minutos de inactividad antes de descargar el modelo</label>
       <input
         id="idle-minutes"
+        class="repo-input"
         name="idle-minutes"
         type="number"
         min="1"
@@ -28,8 +50,8 @@
       />
     </fieldset>
   </form>
-  <p id="ajustes-pendiente">
-    Estos controles se guardan con el plugin de almacenamiento cuando los ajustes se persistan; hoy son de
-    solo lectura.
+
+  <p class="metric-detail" id="ajustes-pendientes">
+    Estos controles aún no se persisten: el almacenamiento de ajustes llega con los comandos IPC.
   </p>
 </section>

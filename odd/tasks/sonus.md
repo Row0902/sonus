@@ -239,3 +239,16 @@ Nota para la heurística: esta máquina reporta GPU *Dedicated* con solo 495 MB 
 dato corrige la suposición de que "GPU dedicada ⇒ fp16".
 Evidencia tras el arreglo: 62 pruebas verdes, clippy sin lints, `cargo fmt --check` limpio,
 `scripts/contract-check.sh` PASA, `svelte-check` 0 errores y 0 avisos, y la app sigue corriendo.
+
+L11 (interfaz según la imagen de referencia): shell de dos columnas con barra lateral (marca, insignia
+"100% PRIVADO · OFFLINE", navegación con atajos `Alt + 1..4` funcionando de verdad sobre `focus()`, bloque de
+acceso rápido, estado y botón real que muestra el HUD), cabecera con píldora de motor, consola de captura con
+medidor de nivel en `<canvas aria-hidden>` alimentado por el evento RMS real, tarjetas de hardware enlazadas
+al probe (6 físicos / 12 hilos / 15681 MB / Dedicated 495 MB, con el aviso explícito de que 495 MB queda bajo el
+piso de 2048 y por tanto la heurística elegirá int8), gestor de modelos con formulario y lista unificada por
+estado, y configuración global. Decisiones de honestidad: no se copiaron del mockup la latencia ~115 ms, el
+consumo "420 MB en uso"/"18 MB en reposo", la marca del CPU, el nombre del dispositivo de micrófono ni los
+modelos; el catálogo de ejemplo vive en `src/fixtures/preview-catalogue.ts`, solo se carga con
+`import.meta.env.DEV` y se muestra con insignia "Vista previa", y todas las acciones cuyo comando IPC no existe
+están deshabilitadas con nota visible. Evidencia: `svelte-check` 0 errores y 0 avisos, `npm run build` OK
+(15.18 kB de CSS), `scripts/contract-check.sh` PASA, app en ejecución sin errores en el log de Vite.

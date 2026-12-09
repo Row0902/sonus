@@ -12,9 +12,7 @@
   };
 
   const spoken = $derived(ANNOUNCED[dictation.state]);
-  const meterPercent = $derived(
-    Math.round(Math.min(Math.max(level.rms, 0), 1) * 100),
-  );
+  const meterPercent = $derived(Math.round(Math.min(Math.max(level.rms, 0), 1) * 100));
 </script>
 
 <div id="hud" class="hud-root" role="status" aria-live="polite" aria-atomic="true">

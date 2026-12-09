@@ -134,6 +134,9 @@ sessions after the configured idle window.
 - Focus is always visible: a `focus-visible:outline-2` ring with contrast at or above the AA ratio, logical
   tab order, `Escape` closes the open dialog and cancels an active dictation, and no focus is trapped.
 - The HUD window declares `focusable: false` and never takes focus from the window being dictated into.
+- Sample catalogue data may appear only behind `import.meta.env.DEV` and only with a visible `Vista previa`
+  badge; a production build shows the real inventory or an empty state, never invented models, latencies,
+  device brands or memory figures. **Judgement**.
 - On Windows, state changes also raise a UI Automation notification event, and cue tones are optional.
 
 ## 9. Limits
@@ -198,6 +201,11 @@ sessions after the configured idle window.
   FixedSync::Input)` plus `process_into_buffer` over `audioadapter_buffers::direct::InterleavedSlice`, and its
   `fft_resampler` feature is on by default. A tail flush was required: without it the last few milliseconds
   of an utterance are dropped, and the first test caught exactly that.
+- Interface implemented on 2026-12-09 from the maintainer's reference image: sidebar with `Alt + 1..4` section
+  shortcuts, capture console with a canvas level meter (`aria-hidden`, driven by the real RMS event so it stays
+  flat until capture exists), hardware cards bound to the live DXGI/`sysinfo` probe, model manager and settings.
+  Numbers the app cannot measure yet (tail latency, idle RSS, active device name, CPU vendor) are stated as
+  unmeasured instead of copied from the mockup.
 - Skill audit on 2026-12-09, after the maintainer asked whether the global skills were in use. The index of
   `rust-skills` had been read, but not the individual rules; opening the five that bear on the delivered code
   produced four corrections: `ByteCount` replaced loose `u64` byte sizes (`api-newtype-safety`, and the

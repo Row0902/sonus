@@ -1,29 +1,54 @@
 <script lang="ts">
+  import AppSidebar from "./components/AppSidebar.svelte";
+  import CaptureConsole from "./components/CaptureConsole.svelte";
+  import DictationHeader from "./components/DictationHeader.svelte";
   import HardwareStatusBanner from "./components/HardwareStatusBanner.svelte";
   import HuggingFaceModelExplorer from "./components/HuggingFaceModelExplorer.svelte";
-  import InstalledModelsList from "./components/InstalledModelsList.svelte";
   import ShortcutAndAudioSettings from "./components/ShortcutAndAudioSettings.svelte";
+  import { loadPreviewCatalogueWhenAvailable, hardware } from "./state.svelte";
+
+  loadPreviewCatalogueWhenAvailable();
+
+  const backend = $derived(hardware.profile?.backend ?? "detectando");
+
+  const SECTION_SHORTCUTS: Readonly<Record<string, string>> = {
+    "1": "estado",
+    "2": "modelos",
+    "3": "hardware",
+    "4": "ajustes",
+  };
+
+  /** Moves focus to the section the Alt + digit shortcut names. */
+  function handleShortcut(event: KeyboardEvent): void {
+    if (!event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    const sectionId = SECTION_SHORTCUTS[event.key];
+    if (!sectionId) {
+      return;
+    }
+    event.preventDefault();
+    document.getElementById(sectionId)?.focus();
+  }
 </script>
+
+<svelte:window onkeydown={handleShortcut} />
 
 <a class="skip-link" href="#contenido">Saltar al contenido principal</a>
 
-<header class="app-header">
-  <h1 class="app-title">Sonus</h1>
-  <p class="app-tagline">Dictado por voz global, 100 % offline.</p>
-</header>
+<div class="app-shell">
+  <AppSidebar />
 
-<nav aria-label="Secciones de Sonus" class="app-nav">
-  <ul class="nav-list">
-    <li><a href="#estado" aria-current="page">Estado</a></li>
-    <li><a href="#modelos">Modelos</a></li>
-    <li><a href="#hardware">Hardware</a></li>
-    <li><a href="#ajustes">Ajustes</a></li>
-  </ul>
-</nav>
+  <main id="contenido" class="app-main">
+    <DictationHeader />
+    <CaptureConsole />
+    <HardwareStatusBanner />
+    <HuggingFaceModelExplorer />
+    <ShortcutAndAudioSettings />
+  </main>
 
-<main id="contenido" class="app-main">
-  <HardwareStatusBanner />
-  <HuggingFaceModelExplorer />
-  <InstalledModelsList />
-  <ShortcutAndAudioSettings />
-</main>
+  <footer class="app-statusbar">
+    <p>Inferencia 100 % offline · Sin telemetría · Backend {backend}</p>
+    <p>Sonus v0.1.0 · Atajos globales · Modo accesible · Tecla ESC cancela</p>
+  </footer>
+</div>
