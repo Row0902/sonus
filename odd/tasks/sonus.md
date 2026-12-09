@@ -466,3 +466,17 @@ o `set_text`, y pasa en el árbol limpio).
 primer frame tarda **564 ms** la primera vez y **97-106 ms** las siguientes; en régimen entrega 16 080
 muestras por segundo, así que no se pierde audio en el medio. El motor sí transcribe completo: un WAV de 33 s
 sale entero y correcto. La pérdida está al principio de cada dictado, mientras el dispositivo abre.
+
+L23 (decisión del usuario, eligió "solo precalentar al activar"): no se mantiene el micrófono abierto ni se
+añade pre-roll; se paga el coste de apertura una vez, al activar el modelo, cuando el usuario no está
+hablando. `AudioCapture::warm_up` (método con implementación por defecto) abre y cierra el dispositivo;
+`CpalMicrophone` entrega a un sink que descarta, y `DictationUseCase::warm_up_capture` lo expone. El hilo de
+dictado lo llama tras una carga correcta y **antes** de anunciar `models://loaded`, así que "activo" solo
+aparece con el micrófono ya precalentado; un dispositivo que no se deja precalentar es un aviso, no un fallo
+de sesión, porque cuesta una sílaba y no una sesión.
+Además se reduce el frame de salida de la captura de 1024 a 256 muestras: lo que queda sin entregar al
+detener el micrófono pasa de 64 ms a 16 ms. La prueba de la cola se reescribió como propiedad (nada se
+pierde; la proporción se comprueba con la tolerancia del filtro), porque la anterior fijaba el tamaño del
+frame y ocultaba justamente eso.
+Medido en el dispositivo real y fijado con prueba: primer frame **653 ms** en frío frente a **122 ms**
+precalentado.

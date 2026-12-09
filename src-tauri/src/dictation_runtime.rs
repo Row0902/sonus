@@ -230,6 +230,12 @@ fn run_dictation_thread(
             }
             DictationCommand::Load(repo) => {
                 let outcome = runtime.block_on(session.load_model(repo.clone()));
+                if outcome.is_ok()
+                    && let Err(error) = session.warm_up_capture()
+                {
+                    // A device that will not warm costs a clipped syllable, not a session.
+                    tracing::warn!(%error, "the microphone could not be warmed up");
+                }
                 match &outcome {
                     Ok(()) => tracing::info!(%repo, "a model is loaded and ready"),
                     Err(error) => tracing::warn!(%error, %repo, "the model could not be loaded"),

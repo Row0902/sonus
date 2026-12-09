@@ -120,6 +120,20 @@ pub trait AudioCapture {
 
     /// Reports whether a session is open.
     fn is_capturing(&self) -> bool;
+
+    /// Opens and closes the device once, paying the operating system's start-up cost up front.
+    ///
+    /// Opening a microphone takes hundreds of milliseconds the first time, and everything spoken
+    /// meanwhile is lost. Doing it while the user is not dictating removes that loss from the first
+    /// dictation of a session. Warming is an optimisation, so a device that cannot be warmed is
+    /// reported to the caller and never treated as a failed session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the device cannot be opened or closed at all.
+    fn warm_up(&mut self) -> Result<(), PortError> {
+        Ok(())
+    }
 }
 
 /// Writes text into the window that currently has focus.

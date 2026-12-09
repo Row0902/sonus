@@ -20,7 +20,7 @@ use crate::domain::ports::{AudioCapture, FrameSink, PortError};
 ///
 /// About 21 ms at 48 kHz: long enough for rubato's FFT window to be efficient, short enough that
 /// the perceived latency stays under the budget in `CONTRACT.md` §9.
-const CAPTURE_CHUNK_FRAMES: usize = 1024;
+const CAPTURE_CHUNK_FRAMES: usize = 256;
 
 /// Length of the fade applied to each end of a cue tone, so it never clicks.
 const CUE_FADE: Duration = Duration::from_millis(5);
@@ -347,6 +347,14 @@ impl AudioCapture for CpalMicrophone {
     fn is_capturing(&self) -> bool {
         self.stream.is_some()
     }
+
+    fn warm_up(&mut self) -> Result<(), PortError> {
+        if self.is_capturing() {
+            return Ok(());
+        }
+        self.start(Box::new(|_frame| {}))?;
+        self.stop()
+    }
 }
 
 /// Pushes one block of mono samples through the converter and hands the frames to the sink.
@@ -497,13 +505,37 @@ mod tests {
     fn the_tail_of_an_utterance_is_flushed_not_dropped() {
         let mut converter = SixteenKilohertzResampler::for_source_rate(SampleRateHz::new(48_000))
             .expect("valid rate");
-        converter.push(&vec![0.1_f32; 300]).expect("no error");
-        assert_eq!(converter.pending_samples(), 300);
+        let source = vec![0.1_f32; 300];
+        let delivered: usize = converter
+            .push(&source)
+            .expect("no error")
+            .iter()
+            .map(|frame| frame.samples().len())
+            .sum();
+        let pending = converter.pending_samples();
 
         let flushed = converter.flush().expect("the tail must flush");
 
-        assert_eq!(flushed.len(), 1);
+        // Whatever did not fill a frame at stop is still delivered, zero-padded, rather than lost.
         assert_eq!(converter.pending_samples(), 0);
+        assert_eq!(flushed.len(), 1);
+        assert!(
+            pending > 0 && pending < 256,
+            "the tail is smaller than a frame: {pending}"
+        );
+        let resampled = delivered
+            + flushed
+                .iter()
+                .map(|frame| frame.samples().len())
+                .sum::<usize>();
+        // A third of the source, within the filter's own delay: the point is that the tail arrives,
+        // not the exact length of a resampler this crate owns.
+        let expected = source.len() / 3;
+        assert!(
+            (resampled as i64 - expected as i64).abs() <= 25,
+            "{resampled} resampled from {} (expected about {expected})",
+            source.len()
+        );
     }
 
     #[test]

@@ -129,6 +129,17 @@ impl DictationUseCase {
         Ok(transcript)
     }
 
+    /// Opens and closes the microphone once so the next dictation starts without the device's
+    /// start-up delay.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the device cannot be opened or closed; the caller may
+    /// treat that as a warning, because it costs a clipped syllable rather than a broken session.
+    pub fn warm_up_capture(&mut self) -> Result<(), PortError> {
+        self.capture.warm_up()
+    }
+
     /// Stops the microphone and discards what was captured.
     ///
     /// # Errors
