@@ -1,0 +1,205 @@
+//! The hexagonal ports. Every adapter in `infrastructure` implements one of these.
+//!
+//! A trait lives here only when a second implementation exists or is scheduled; see
+//! `CONTRACT.md` §5 for the invariant each one carries.
+
+use std::path::{Path, PathBuf};
+
+use crate::domain::audio::{AudioFrame, TranscriptionEvent};
+use crate::domain::dictation::Announcement;
+use crate::domain::hardware::HardwareProfile;
+use crate::domain::model::{ModelFile, ModelManifest, RepoId};
+
+/// The single error type crossing a port boundary.
+///
+/// Adapters translate their own failures into one of these variants so the application layer
+/// never matches on a platform error type.
+#[derive(Debug, thiserror::Error)]
+pub enum PortError {
+    /// The hardware probe could not read the machine.
+    #[error("hardware probe failed: {0}")]
+    Hardware(String),
+    /// The model hub could not list or fetch a repository.
+    #[error("model hub failed: {0}")]
+    Hub(String),
+    /// The inference engine could not load, run or unload a session.
+    #[error("inference engine failed: {0}")]
+    Engine(String),
+    /// The audio device could not open, read or close.
+    #[error("audio device failed: {0}")]
+    Audio(String),
+    /// Text could not be injected into the focused window.
+    #[error("text injection failed: {0}")]
+    Injection(String),
+    /// The platform accessibility layer rejected the announcement.
+    #[error("notification failed: {0}")]
+    Notification(String),
+}
+
+/// Reads what the machine offers, once per session.
+#[async_trait::async_trait]
+pub trait HardwareProbe: Send + Sync {
+    /// Probes the machine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Hardware`] when the platform probe cannot read CPU, memory or the
+    /// graphics device.
+    async fn probe(&self) -> Result<HardwareProfile, PortError>;
+}
+
+/// Where a download is headed and what it must fetch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadRequest {
+    /// The repository to fetch from.
+    pub repo: RepoId,
+    /// The files to fetch, as listed by [`ModelHub::list_files`].
+    pub files: Vec<ModelFile>,
+    /// The directory that receives the files; always inside the models directory.
+    pub destination: PathBuf,
+}
+
+/// Receives download progress.
+///
+/// Implementations must be cheap and must not block: the adapter calls this from a transfer
+/// loop that also has to keep the UI responsive.
+pub trait ProgressReporter: Send + Sync {
+    /// Records the bytes transferred so far for one file.
+    fn report(&self, file: &str, bytes_done: u64, bytes_total: u64);
+}
+
+/// Lists repositories and fetches their files.
+#[async_trait::async_trait]
+pub trait ModelHub: Send + Sync {
+    /// Lists the files a repository exposes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Hub`] when the repository is unknown or the catalogue is
+    /// unreachable.
+    async fn list_files(&self, repo: &RepoId) -> Result<Vec<ModelFile>, PortError>;
+
+    /// Downloads the requested files into their destination.
+    ///
+    /// Partial files are written under a temporary name and only moved into place once the
+    /// transfer completes and validates, so a partial download is never visible as complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Hub`] when the transfer fails, is interrupted, or cannot be moved
+    /// into place.
+    async fn download(
+        &self,
+        request: &DownloadRequest,
+        progress: &dyn ProgressReporter,
+    ) -> Result<PathBuf, PortError>;
+}
+
+/// Receives audio frames from the capture device.
+pub type FrameSink = Box<dyn FnMut(AudioFrame) + Send + 'static>;
+
+/// Opens and closes the microphone.
+pub trait AudioCapture: Send {
+    /// Opens the device and starts delivering frames to the sink.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the device cannot be opened or already has a session.
+    fn start(&mut self, sink: FrameSink) -> Result<(), PortError>;
+
+    /// Closes the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Audio`] when the device refuses to close; the implementation must
+    /// still release its handles.
+    fn stop(&mut self) -> Result<(), PortError>;
+
+    /// Reports whether a session is open.
+    fn is_capturing(&self) -> bool;
+}
+
+/// Writes text into the window that currently has focus.
+pub trait TextInjector: Send + Sync {
+    /// Inserts the text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Injection`] when neither the clipboard route nor the synthetic
+    /// keystroke route could deliver the text.
+    fn insert(&self, text: &str) -> Result<(), PortError>;
+}
+
+/// Announces a state change to the operating system's accessibility layer.
+pub trait PlatformNotifier: Send + Sync {
+    /// Raises the announcement.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Notification`] when the platform rejects it. Callers must treat this
+    /// as non-fatal: a failed announcement never aborts a dictation.
+    fn announce(&self, announcement: &Announcement) -> Result<(), PortError>;
+}
+
+/// Runs speech recognition for one loaded model.
+#[async_trait::async_trait]
+pub trait AsrEngine: Send + Sync {
+    /// Loads the sessions a manifest needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Engine`] when the graph or its vocabulary cannot be loaded.
+    async fn load(&mut self, manifest: &ModelManifest) -> Result<(), PortError>;
+
+    /// Feeds one frame and returns a hypothesis when the model emits one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Engine`] when inference fails. The implementation must not block the
+    /// caller's thread for the whole utterance.
+    async fn push_audio(
+        &mut self,
+        frame: AudioFrame,
+    ) -> Result<Option<TranscriptionEvent>, PortError>;
+
+    /// Closes the current segment and returns its stable text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Engine`] when the final decode fails, including when the segment
+    /// holds no speech.
+    async fn finish(&mut self) -> Result<TranscriptionEvent, PortError>;
+
+    /// Releases the sessions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PortError::Engine`] when the runtime refuses to drop a session. The
+    /// implementation must still free what it can.
+    async fn unload(&mut self) -> Result<(), PortError>;
+
+    /// Reports whether sessions are resident.
+    fn is_loaded(&self) -> bool;
+}
+
+/// Returns the models directory inside the application data directory.
+///
+/// Kept as a free function because both the hub and the runtime need it and neither owns it.
+#[must_use]
+pub fn models_directory(app_data: &Path) -> PathBuf {
+    app_data.join("models")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_live_under_the_application_data_directory() {
+        let path = models_directory(Path::new("C:/Data/dev.rowellurbaezreyes.sonus"));
+        assert_eq!(
+            path,
+            PathBuf::from("C:/Data/dev.rowellurbaezreyes.sonus/models")
+        );
+    }
+}
