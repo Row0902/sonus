@@ -5,6 +5,7 @@
 //! `scripts/contract-check.sh` enforces.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod application;
 pub mod domain;
 pub mod infrastructure;
 
