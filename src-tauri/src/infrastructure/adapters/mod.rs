@@ -4,8 +4,14 @@
 //! runs with [`NoModelEngine`], which refuses to pretend it transcribed anything.
 
 #[cfg(feature = "asr-onnx")]
+pub mod genai_speech;
+#[cfg(feature = "asr-onnx")]
+pub mod onnx_engine;
+#[cfg(feature = "asr-onnx")]
 pub mod parakeet_onnx;
 
+#[cfg(feature = "asr-onnx")]
+pub use onnx_engine::OnnxEngine;
 #[cfg(feature = "asr-onnx")]
 pub use parakeet_onnx::ParakeetEngine;
 
@@ -61,7 +67,7 @@ pub fn active_engine(
 ) -> Box<dyn AsrEngine> {
     #[cfg(feature = "asr-onnx")]
     {
-        Box::new(ParakeetEngine::new(models_root, hardware))
+        Box::new(OnnxEngine::new(models_root, hardware))
     }
 
     #[cfg(not(feature = "asr-onnx"))]

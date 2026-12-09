@@ -51,6 +51,9 @@ arboard = "3.7"
 ort = { version = "=2.0.0-rc.15", features = ["directml", "download-binaries", "copy-dylibs"], optional = true }
 parakeet-rs = { version = "0.5", default-features = false, features = ["ort", "directml"], optional = true }
 tokenizers = { version = "0.23", optional = true }
+# The mel frontend of an ONNX speech model is a short-time Fourier transform; `rubato` already
+# brings this crate in, and naming it makes the dependency explicit (CONTRACT.md §2).
+rustfft = { version = "6", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
@@ -64,7 +67,7 @@ windows = { version = "0.101", features = [
 
 [features]
 default = []
-asr-onnx = ["dep:ort", "dep:parakeet-rs", "dep:tokenizers"]
+asr-onnx = ["dep:ort", "dep:parakeet-rs", "dep:tokenizers", "dep:rustfft"]
 
 [profile.release]
 codegen-units = 1

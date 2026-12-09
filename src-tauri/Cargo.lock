@@ -4292,6 +4292,7 @@ dependencies = [
  "parakeet-rs",
  "reqwest",
  "rubato",
+ "rustfft",
  "serde",
  "serde_json",
  "sysinfo",

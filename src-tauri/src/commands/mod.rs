@@ -135,6 +135,16 @@ fn graph_matches_variant(name: &str, preferred: QuantizationVariant, has_variant
 /// every `.data` file, which turned a 690 MB encoder into a 2.6 MB stub that loaded nothing.
 #[must_use]
 pub fn files_to_download(files: &[ModelFile], preferred: QuantizationVariant) -> Vec<ModelFile> {
+    if repository_layout(files) == Some(RepositoryLayout::GenaiSpeech) {
+        // Every graph belongs to the model: the encoder is useless without the joiner, and each
+        // graph is useless without the tensors stored beside it.
+        return files
+            .iter()
+            .filter(|file| !is_repository_metadata(file.name()))
+            .cloned()
+            .collect();
+    }
+
     let has_variants = files
         .iter()
         .any(|file| QuantizationVariant::from_label(file.name()).is_some());
@@ -177,29 +187,65 @@ fn files_to_keep_preprocessor(files: &[ModelFile], name: &str) -> bool {
         .any(|file| file.name() == name && file.size_bytes().get() < PREPROCESSOR_LIMIT_BYTES)
 }
 
-/// Checks whether the bundled engine can load a repository at all.
+/// The two checkpoint layouts the bundled engines can run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryLayout {
+    /// One graph that already contains the whole model, plus a tokenizer.
+    SingleGraph,
+    /// Separate encoder, decoder and joiner graphs, described by their own manifest.
+    GenaiSpeech,
+}
+
+/// Reads the layout a catalogue describes, if the app can run it.
 ///
-/// `parakeet-rs` loads one merged graph (`model*.onnx`) plus `tokenizer.json`; a multi-graph
-/// checkpoint built from `encoder`/`decoder`/`joint` files is a different product. Saying so before
-/// a download is the difference between a message and three quarters of a gigabyte of dead weights.
+/// A manifest is the strongest statement a repository can make, so it wins; a merged `model*.onnx`
+/// is the older single-graph shape. Anything else is reported rather than downloaded and guessed at.
 #[must_use]
-pub fn engine_layout_problem(files: &[ModelFile]) -> Option<String> {
-    let has_tokenizer = files.iter().any(|file| file.name() == "tokenizer.json");
+pub fn repository_layout(files: &[ModelFile]) -> Option<RepositoryLayout> {
+    let has = |name: &str| files.iter().any(|file| file.name() == name);
     let has_merged_graph = files.iter().any(|file| {
         let name = file.name().to_ascii_lowercase();
         name.starts_with("model") && name.ends_with(".onnx")
     });
 
-    match (has_tokenizer, has_merged_graph) {
-        (true, true) => None,
-        (false, true) => Some("the repository has no tokenizer.json".to_owned()),
-        (true, false) => Some(
-            "the engine loads a single model*.onnx graph; this repository splits encoder/decoder/joint"
+    if has(crate::domain::genai_speech::CONFIG_FILE) && has("tokenizer.json") {
+        return Some(RepositoryLayout::GenaiSpeech);
+    }
+    if has("tokenizer.json") && has_merged_graph {
+        return Some(RepositoryLayout::SingleGraph);
+    }
+    None
+}
+
+/// Checks whether a bundled engine can load a repository at all.
+///
+/// The message is shown before the download starts, so a user learns what a repository is before it
+/// costs three quarters of a gigabyte rather than after.
+#[must_use]
+pub fn engine_layout_problem(files: &[ModelFile]) -> Option<String> {
+    if repository_layout(files).is_some() {
+        return None;
+    }
+
+    let has_tokenizer = files.iter().any(|file| file.name() == "tokenizer.json");
+    let has_manifest = files
+        .iter()
+        .any(|file| file.name() == crate::domain::genai_speech::CONFIG_FILE);
+    let has_merged_graph = files.iter().any(|file| {
+        let name = file.name().to_ascii_lowercase();
+        name.starts_with("model") && name.ends_with(".onnx")
+    });
+
+    match (has_manifest, has_tokenizer, has_merged_graph) {
+        (true, false, _) => Some(
+            "the repository states a multi-graph contract but ships no tokenizer.json".to_owned(),
+        ),
+        (_, false, _) => Some("the repository has no tokenizer.json".to_owned()),
+        (_, true, true) => None,
+        (_, true, false) => Some(
+            "the repository has no graph the app can run: it needs a single model*.onnx or a genai_config.json manifest with its encoder, decoder and joiner"
                 .to_owned(),
         ),
-        (false, false) => {
-            Some("the repository has neither tokenizer.json nor a single model*.onnx graph".to_owned())
-        }
     }
 }
 
@@ -601,8 +647,68 @@ mod tests {
         );
     }
 
+    /// The catalogue of `onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4`, verbatim.
+    fn nemotron_catalogue() -> Vec<ModelFile> {
+        vec![
+            file("audio_processor_config.json", 413),
+            file("decoder.onnx", 4_696),
+            file("decoder.onnx.data", 59_785_216),
+            file("encoder.onnx", 2_677_548),
+            file("encoder.onnx.data", 690_089_984),
+            file("genai_config.json", 1_892),
+            file("joint.onnx", 2_136),
+            file("joint.onnx.data", 37_830_656),
+            file("model_config.json", 365),
+            file("silero_vad.onnx", 2_243_022),
+            file("tokenizer.json", 642_525),
+            file("tokenizer_config.json", 183),
+            file("vocab.txt", 64_024),
+        ]
+    }
+
     #[test]
-    fn a_multi_graph_repository_is_reported_as_unloadable_before_downloading_it() {
+    fn a_multi_graph_repository_with_a_manifest_is_loadable() {
+        let catalogue = nemotron_catalogue();
+
+        assert_eq!(
+            repository_layout(&catalogue),
+            Some(RepositoryLayout::GenaiSpeech)
+        );
+        assert!(engine_layout_problem(&catalogue).is_none());
+    }
+
+    #[test]
+    fn a_multi_graph_repository_keeps_every_graph_and_every_tensor() {
+        let catalogue = nemotron_catalogue();
+
+        let needed = files_to_download(&catalogue, QuantizationVariant::Int4);
+        let names: Vec<&str> = needed.iter().map(ModelFile::name).collect();
+        let total: u64 = needed.iter().map(|file| file.size_bytes().get()).sum();
+
+        for expected in [
+            "encoder.onnx",
+            "encoder.onnx.data",
+            "decoder.onnx",
+            "decoder.onnx.data",
+            "joint.onnx",
+            "joint.onnx.data",
+            "genai_config.json",
+            "tokenizer.json",
+        ] {
+            assert!(
+                names.contains(&expected),
+                "{expected} is missing from {names:?}"
+            );
+        }
+        // The three graphs are megabytes and their tensors are the model.
+        assert!(
+            total > 780_000_000,
+            "the download must carry the weights, not just the graphs: {total} bytes"
+        );
+    }
+
+    #[test]
+    fn a_multi_graph_repository_without_a_manifest_is_reported() {
         let catalogue = [
             file("encoder.onnx", 2_677_548),
             file("decoder.onnx", 4_696),
@@ -613,7 +719,7 @@ mod tests {
         let problem = engine_layout_problem(&catalogue).expect("this layout cannot be loaded");
 
         assert!(
-            problem.contains("model*.onnx"),
+            problem.contains("genai_config.json"),
             "the message says what is missing: {problem}"
         );
     }

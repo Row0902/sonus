@@ -424,3 +424,33 @@ Hueco adicional encontrado por la misma sonda: algunos checkpoints nombran los t
 `*.onnx.data`; `is_external_data` reconoce ambas formas y hay prueba.
 Evidencia: 109 pruebas (apagada) y 114 (con `asr-onnx`), clippy sin lints en ambas, `fmt` limpio,
 `npm run build` OK, `scripts/contract-check.sh` PASA.
+
+L21 (defecto reportado con captura: "No compatible: the engine loads a single model*.onnx graph; this
+repository splits encoder/decoder/joint" y "TENEMOS QUE SOLUCIONARLO PARA QUE PUEDA SOPORTARLO,
+INVESTIGA EN LA DOCS DE LA API DE HUGGING FACE"): el mensaje era correcto, el motor insuficiente. Se
+investigó la API real del Hub y el checkpoint, no su README: `?blobs=true` da tamaños por archivo y
+`/resolve/main/<ruta>` sirve rutas dentro de un repositorio. `onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4`
+publica `genai_config.json` con su propio contrato (encoder/decoder/joiner, 128 mels, blank 13087) y tres
+grafos con tensores externos: 755 MB, no 5 MB.
+Se escribió el motor que ese contrato describe, y se probó **antes** de integrarlo: un arnés fuera de la
+app transcribió un WAV de referencia y el texto coincidió con la locución real. La interfaz de cada grafo
+se leyó de los modelos descargados y no se supuso: encoder `audio_signal [1,65,128]` con cachés
+`[1,24,56,1024]` y `[1,24,1024,8]`, decoder LSTM `[2,1,640]`, joiner `[1,1,1,13088]`. Dos detalles que solo
+aparecen al ejecutar: el joiner quiere `decoder_output` como `[batch, steps, hidden]` aunque el decoder lo
+emita como `[steps, hidden, batch]`, y el runtime permite **un** entorno por proceso, así que se comparte
+uno en vez de crear uno por grafo.
+Entregado: `domain/genai_speech.rs` (manifiesto tipado + detokenizador tolerante, porque el
+`tokenizer.json` de estos repos usa una clave que el parser estricto rechaza), `infrastructure/mel_frontend.rs`
+(log-mel NeMo: preénfasis, Hann centrada, escala slaney, `ln(x + log_eps)`), `adapters/genai_speech.rs`
+(streaming con cachés y decodificación voraz) y `adapters/onnx_engine.rs`, que elige motor según el
+directorio. Las reglas de descarga reconocen el nuevo layout y **conservan todos los grafos con sus
+tensores**; la detección de layout deja de bloquear este repositorio y sigue bloqueando lo que no puede
+ejecutar, diciendo qué falta.
+Verificación: 136 pruebas sin red, clippy limpio con y sin `asr-onnx`, `fmt` limpio, `svelte-check` 0/0;
+y una prueba ignorada de extremo a extremo con el adaptador de producción transcribe el WAV de referencia:
+"And so my fellow Americans ask not what your country can do for you. Ask what you can do for your country"
+(11 s de audio en 10 s, CPU). El modelo se descarga del cliente y vive en `%APPDATA%`; **nunca** se
+empaqueta con la app.
+Pendiente declarado: el camino DirectML para estos grafos no está probado, así que la inferencia se declara
+en CPU; el VAD `silero_vad.onnx` se descarga pero aún no se usa; las hipótesis parciales en vivo siguen sin
+emisor.
