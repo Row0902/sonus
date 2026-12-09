@@ -59,6 +59,10 @@ S11. Nomenclatura declarativa (corrección del usuario, `CONTRACT.md` §4): cada
    primitivo suelto; y los casos de uso se leen de arriba abajo como prosa, con predicados y
    transformaciones en funciones privadas autoexplicativas.
 
+S12. Skills globales: antes de escribir código se cargan las skills globales de Rust idiomático y
+   `contract-creator`; las reglas se aplican a los archivos que se escriben, no solo al índice. Auditar el
+   código entregado contra las reglas abiertas y corregir lo que encuentren.
+
 ## Tasks
 
 - T1 · Fase 1 · S1, S9 · inline · `chore:` + `docs:` — `CONTRACT.md`, git, repo remoto, push inicial
@@ -196,3 +200,14 @@ device`; el volumen D: estaba al 100% (700 KB libres) y `src-tauri/target` ocupa
 `cargo clean` (solo artefactos propios del proyecto) y se repitieron los gates con `CARGO_PROFILE_DEV_DEBUG=0`
 y `CARGO_INCREMENTAL=0` para reducir el peso; no se borró nada ajeno al proyecto. Persisten 4 avisos de
 dependencias de la fase 4 sin usar (`arboard`, `cpal`, `enigo`, `rubato`).
+
+L8 (auditoría de skills tras la pregunta del usuario): se habían cargado los `SKILL.md` de `rust-skills` y
+`contract-creator`, pero solo el índice. Se abrieron las reglas que aplican al código entregado
+(`err-no-unwrap-prod`, `api-newtype-safety`, `name-weasel-words`, `async-no-lock-await`,
+`test-no-tautological`) y produjeron cuatro correcciones reales: newtype `ByteCount` para tamaños de
+transferencia (la confusión bytes/MiB ya había causado un error de compilación en el probe DXGI),
+`RuntimeManager` → `ResidentEngine` (palabra comodín), eliminación de un test tautológico que repetía el
+constante `SAMPLE_RATE_HZ`, y borrado del envoltorio `PartError`, que solo reenviaba a `PortError::Hub`.
+Además: lints preventivos `await_holding_lock`/`await_holding_refcell_ref` y `cargo fmt --check` como L20.
+Evidencia tras los cambios: 51 pruebas verdes, `cargo clippy --all-targets -- -D warnings` sin lints,
+`scripts/contract-check.sh` PASA. Espacio en disco: 208 G libres.

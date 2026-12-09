@@ -159,6 +159,7 @@ sessions after the configured idle window.
 | L17 | Loose numbers or strings for a unit in a core public signature | 0 | Judgement | review by the maintainer |
 | L18 | Interactive `div`/`span`, or Svelte 4 event syntax, in a component | 0 | Enforced | `scripts/contract-check.sh` |
 | L19 | Svelte warnings | 0 | Enforced | `npm run check` (`svelte-check --fail-on-warnings`) |
+| L20 | Formatting drift | 0 diffs | Enforced | `cargo fmt --check` |
 
 ## 10. Exemptions
 
@@ -190,6 +191,14 @@ sessions after the configured idle window.
 - Toolchain floor raised to Rust 1.100 at the maintainer's request on 2026-12-09; the installed toolchain is
   1.100.1, so `rust-version` states 1.100 rather than the older 1.85 floor, and edition 2024 is fully
   supported there.
+- Skill audit on 2026-12-09, after the maintainer asked whether the global skills were in use. The index of
+  `rust-skills` had been read, but not the individual rules; opening the five that bear on the delivered code
+  produced four corrections: `ByteCount` replaced loose `u64` byte sizes (`api-newtype-safety`, and the
+  bytes-versus-mebibytes confusion had already produced one compile error in the DXGI probe);
+  `RuntimeManager` became `ResidentEngine` (`name-weasel-words`); a tautological test that restated
+  `SAMPLE_RATE_HZ` was replaced by a property (`test-no-tautological`); and the `PartError` wrapper that only
+  forwarded to `PortError::Hub` was deleted (`anti-over-abstraction`). `await_holding_lock` and
+  `await_holding_refcell_ref` are now denied preemptively, and `cargo fmt --check` joined the gates as L20.
 - `typescript` stays on 6.0.3 and not 7.0.2: `svelte-check 4.7.9`, the latest published version, declares
   the peer range `typescript ^5.0.0 || ^6.0.0`, so 7 would install only under a forced resolution. The
   checker is kept at its latest release and the compiler is held one major behind it, which is the
