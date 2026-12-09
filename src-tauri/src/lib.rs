@@ -12,10 +12,16 @@ pub mod application;
 pub mod domain;
 pub mod infrastructure;
 
-use tauri::{Emitter as _, Manager as _};
+use tauri::{Emitter as _, Listener as _, Manager as _};
 
+use std::sync::OnceLock;
+
+use crate::domain::hardware::HardwareProfile;
 use crate::domain::ports::HardwareProbe as _;
 use crate::infrastructure::platform::ActiveHardwareProbe;
+
+/// The profile the probe produced, kept so a window that loads late can still ask for it.
+static PROBED_HARDWARE: OnceLock<HardwareProfile> = OnceLock::new();
 
 /// Runs the Sonus desktop application.
 ///
@@ -38,11 +44,23 @@ pub fn run() {
                 hud.hide()?;
             }
 
+            // A window that mounts after the probe finished asks for the cached result instead of
+            // waiting for an event it was never listening to.
+            let handle = app.handle().clone();
+            app.listen("sonus://frontend-ready", move |_event| {
+                if let Some(profile) = PROBED_HARDWARE.get()
+                    && let Err(error) = handle.emit("hardware://profile", profile)
+                {
+                    tracing::warn!(%error, "no window received the cached hardware profile");
+                }
+            });
+
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 match ActiveHardwareProbe::new().probe().await {
                     Ok(profile) => {
                         tracing::info!(?profile, "hardware probe completed");
+                        let _ = PROBED_HARDWARE.set(profile.clone());
                         if let Err(error) = handle.emit("hardware://profile", &profile) {
                             tracing::warn!(%error, "no window received the hardware profile");
                         }

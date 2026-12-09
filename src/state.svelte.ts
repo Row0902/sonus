@@ -1,6 +1,6 @@
 // Reactive state shared by both windows, written only by backend events.
 // Svelte 5 runes live in `.svelte.ts` so the compiler treats these exports as reactive.
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type {
   DictationLevelPayload,
   DictationState,
@@ -51,6 +51,11 @@ export async function beginStateStream(): Promise<() => void> {
       stop();
     }
   };
+}
+
+/** Tells the backend a window is now listening, so cached state is replayed. */
+export async function requestCachedState(): Promise<void> {
+  await emit("sonus://frontend-ready");
 }
 
 /** Updates one download entry in place, so only its progress nodes change. */

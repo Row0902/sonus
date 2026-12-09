@@ -224,3 +224,18 @@ salida. APIs verificadas en el código fuente instalado, no de memoria: en cpal 
 flush se perdían los últimos milisegundos del dictado; se añadió `flush()` con dos pruebas.
 Evidencia: 62 pruebas verdes, `cargo clippy --all-targets -- -D warnings` sin lints, `cargo fmt --check`
 limpio, `scripts/contract-check.sh` PASA. Quedan sin usar `arboard` y `enigo` (siguiente rebanada).
+
+L10 (levantar la app: verificación real, no afirmación): `npm run tauri dev` compila, enlaza y ejecuta
+`sonus.exe`. Evidencia observada en el log de ejecución:
+`hardware probe completed profile=HardwareProfile { cpu_physical: PhysicalCores(6), cpu_logical: LogicalCores(12), total_ram: RamMb(15681), gpu_class: Dedicated, vram: VramMb(495), backend: DirectMl }`.
+Dos hallazgos: (a) el primer lanzamiento dejó un servidor Vite huérfano en el puerto 1420 y el segundo falló
+con `vite:command-lock`; se identificó el PID por línea de comandos y se cerró solo ese proceso, sin tocar
+otros `node.exe` del sistema. (b) Defecto real de diseño: el perfil de hardware se emitía en `setup()`, antes
+de que el WebView montara sus listeners, así que la banda mostraba "Detectando hardware…" de forma permanente.
+Se corrigió cacheando el perfil en un `OnceLock` y re-emitiéndolo cuando la ventana avisa
+`sonus://frontend-ready` (frontend: `requestCachedState()` tras `beginStateStream()`).
+Nota para la heurística: esta máquina reporta GPU *Dedicated* con solo 495 MB de VRAM, por debajo del piso de
+2048 MB (L8), así que `prefers_half_precision_weights()` es falso y el selector elegirá int8, no fp16. El
+dato corrige la suposición de que "GPU dedicada ⇒ fp16".
+Evidencia tras el arreglo: 62 pruebas verdes, clippy sin lints, `cargo fmt --check` limpio,
+`scripts/contract-check.sh` PASA, `svelte-check` 0 errores y 0 avisos, y la app sigue corriendo.
